@@ -1,0 +1,138 @@
+@import 'katex/dist/katex.min.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+  }
+
+  body {
+    font-family: Inter, 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
+    background-color: #f4f6f9;
+    color: #0f172a;
+  }
+}
+
+/* Authentic TCS iON GATE palette polygon shapes */
+.gate-shape-not-visited {
+  border-radius: 4px;
+  background: linear-gradient(180deg, #f3f4f6 0%, #dcdcdc 100%);
+  border: 1px solid #9ca3af;
+  color: #1f2937;
+}
+
+.gate-shape-not-answered {
+  clip-path: polygon(0 0, 100% 0, 100% 72%, 50% 100%, 0 72%);
+  background: linear-gradient(180deg, #ef5350 0%, #c62828 100%);
+  color: #ffffff;
+}
+
+.gate-shape-answered {
+  clip-path: polygon(50% 0, 100% 28%, 100% 100%, 0 100%, 0 28%);
+  background: linear-gradient(180deg, #66bb6a 0%, #2e7d32 100%);
+  color: #ffffff;
+}
+
+.gate-shape-marked {
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #8e24aa 0%, #5e1a86 100%);
+  color: #ffffff;
+}
+
+.gate-shape-answered-marked {
+  border-radius: 9999px;
+  background: linear-gradient(180deg, #8e24aa 0%, #5e1a86 100%);
+  color: #ffffff;
+  position: relative;
+}
+
+.gate-shape-answered-marked::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  right: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+  background: #22c55e;
+  border: 2px solid #ffffff;
+}
+
+/* Custom subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
+
+/* Code syntax highlighting */
+.tok-kw {
+  color: #c084fc;
+  font-weight: 600;
+}
+.tok-str {
+  color: #86efac;
+}
+.tok-num {
+  color: #fbbf24;
+}
+.tok-cmt {
+  color: #64748b;
+  font-style: italic;
+}
+.tok-fn {
+  color: #60a5fa;
+}
+.tok-op {
+  color: #f472b6;
+}
+.tok-pre {
+  color: #38bdf8;
+}
+
+/* KaTeX display spacing */
+.math-content .katex-display {
+  margin: 0.75rem 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+.math-content table {
+  border-collapse: collapse;
+  margin: 0.85rem 0;
+  font-size: 0.92rem;
+}
+
+.math-content th,
+.math-content td {
+  border: 1px solid #cbd5e1;
+  padding: 0.5rem 0.85rem;
+}
+
+.math-content thead th {
+  background: #e8eef5;
+  color: #1e3a5f;
+  font-weight: 600;
+}
+
+.math-content tbody tr:nth-child(even) {
+  background: #f8fafc;
+}
