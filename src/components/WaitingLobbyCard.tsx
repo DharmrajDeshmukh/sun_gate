@@ -124,7 +124,7 @@ export const WaitingLobbyCard: React.FC<WaitingLobbyCardProps> = ({
 
         {!unlocked ? (
           <div className="space-y-3 pt-1">
-            <div className="py-4 px-5 rounded-xl bg-slate-900 text-amber-300 font-mono text-2xl sm:text-3xl font-extrabold tracking-widest shadow-inner">
+            <div className="py-3.5 px-3 sm:py-4 sm:px-5 rounded-xl bg-slate-900 text-amber-300 font-mono text-lg sm:text-3xl font-extrabold tracking-wider sm:tracking-widest shadow-inner flex flex-wrap items-center justify-center gap-x-2">
               {formatLobbyCountdown(diffMs)}
             </div>
             <button

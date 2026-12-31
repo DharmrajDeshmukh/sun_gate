@@ -28,8 +28,8 @@ export const StartAttemptModal: React.FC<StartAttemptModalProps> = ({
   if (!paper) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-2 sm:p-4">
+      <div className="bg-white rounded-xl shadow-2xl border border-slate-200 w-[94vw] max-w-md max-h-[90dvh] overflow-y-auto">
         <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between">
           <div className="flex items-center gap-2 font-semibold">
             <Shuffle className="w-4 h-4 text-amber-300" />

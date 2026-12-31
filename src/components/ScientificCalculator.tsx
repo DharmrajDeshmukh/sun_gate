@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { GripHorizontal, Minimize2, X } from 'lucide-react';
 
 interface ScientificCalculatorProps {
@@ -206,11 +206,21 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({ open
   const [freshResult, setFreshResult] = useState(false);
 
   const [pos, setPos] = useState({ x: 80, y: 90 });
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false,
+  );
   const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   if (!open) return null;
 
   const onHeaderPointerDown = (e: React.PointerEvent) => {
+    if (isMobile) return;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     dragRef.current = { startX: e.clientX, startY: e.clientY, origX: pos.x, origY: pos.y };
   };
@@ -319,43 +329,52 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({ open
   };
 
   const btnBase =
-    'h-8 rounded border text-xs font-medium select-none transition active:scale-[0.97] flex items-center justify-center';
+    'h-10 md:h-8 rounded border text-xs font-medium select-none transition active:scale-[0.97] flex items-center justify-center';
   const btnFn = `${btnBase} bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800`;
   const btnNum = `${btnBase} bg-white hover:bg-sky-50 border-slate-300 text-slate-900 font-semibold`;
   const btnOp = `${btnBase} bg-sky-50 hover:bg-sky-100 border-sky-300 text-sky-900 font-semibold`;
   const btnMem = `${btnBase} bg-amber-50 hover:bg-amber-100 border-amber-300 text-amber-900 font-semibold`;
 
-  return (
+  const calculatorBody = (
     <div
-      style={{ left: `${pos.x}px`, top: `${pos.y}px` }}
-      className="fixed z-50 w-[356px] rounded-lg shadow-2xl border border-slate-400 bg-[#eef2f6] overflow-hidden select-none"
+      style={isMobile ? undefined : { left: `${pos.x}px`, top: `${pos.y}px` }}
+      onClick={(e) => e.stopPropagation()}
+      className={
+        isMobile
+          ? 'w-[95vw] max-w-[400px] max-h-[88dvh] overflow-y-auto rounded-t-2xl md:rounded-lg shadow-2xl border border-slate-400 bg-[#eef2f6] select-none pb-[env(safe-area-inset-bottom)]'
+          : 'fixed z-50 w-[356px] rounded-lg shadow-2xl border border-slate-400 bg-[#eef2f6] overflow-hidden select-none'
+      }
     >
-      {/* Draggable header bar */}
+      {/* Draggable header bar (static on mobile) */}
       <div
         onPointerDown={onHeaderPointerDown}
         onPointerMove={onHeaderPointerMove}
         onPointerUp={onHeaderPointerUp}
-        className="flex items-center justify-between px-3 py-2 bg-[#1e3a5f] text-white cursor-move"
+        className={`flex items-center justify-between px-3 py-2.5 md:py-2 bg-[#1e3a5f] text-white ${
+          isMobile ? '' : 'cursor-move'
+        }`}
       >
         <div className="flex items-center gap-2 text-xs font-semibold tracking-wide">
-          <GripHorizontal className="w-4 h-4 text-sky-300" />
+          {!isMobile && <GripHorizontal className="w-4 h-4 text-sky-300" />}
           <span>GATE Scientific Calculator</span>
         </div>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => setMinimized((m) => !m)}
-            className="p-1 rounded hover:bg-white/15"
-            title={minimized ? 'Expand' : 'Minimize'}
-          >
-            <Minimize2 className="w-3.5 h-3.5" />
-          </button>
+          {!isMobile && (
+            <button
+              type="button"
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={() => setMinimized((m) => !m)}
+              className="p-1 rounded hover:bg-white/15"
+              title={minimized ? 'Expand' : 'Minimize'}
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onPointerDown={(e) => e.stopPropagation()}
             onClick={onClose}
-            className="p-1 rounded hover:bg-red-500/80"
+            className="p-1.5 md:p-1 rounded hover:bg-red-500/80"
             title="Close calculator"
           >
             <X className="w-3.5 h-3.5" />
@@ -652,4 +671,17 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({ open
       )}
     </div>
   );
+
+  if (isMobile) {
+    return (
+      <div
+        className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] flex items-end justify-center p-2"
+        onClick={onClose}
+      >
+        {calculatorBody}
+      </div>
+    );
+  }
+
+  return calculatorBody;
 };

@@ -378,7 +378,7 @@ const CodeBlock: React.FC<{ lang: string; content: string }> = ({ lang, content 
   };
 
   return (
-    <div className="my-3 rounded-lg overflow-hidden border border-slate-700 bg-[#0f172a] shadow-sm">
+    <div className="my-3 rounded-lg overflow-hidden border border-slate-700 bg-[#0f172a] shadow-sm max-w-full">
       <div className="flex items-center justify-between px-3 py-1.5 bg-slate-800/90 border-b border-slate-700 text-[11px] font-mono text-slate-300">
         <span className="uppercase tracking-wider">{lang || 'code'}</span>
         <button
@@ -420,13 +420,13 @@ export const MathMarkdown: React.FC<MathMarkdownProps> = ({ content, className =
             return (
               <div
                 key={idx}
-                className="overflow-x-auto py-1"
+                className="overflow-x-auto max-w-full py-1"
                 dangerouslySetInnerHTML={{ __html: renderLatex(block.content, true) }}
               />
             );
           case 'table':
             return (
-              <div key={idx} className="overflow-x-auto">
+              <div key={idx} className="overflow-x-auto max-w-full">
                 <table className="w-auto min-w-[260px]">
                   <thead>
                     <tr>

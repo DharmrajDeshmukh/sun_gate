@@ -205,8 +205,8 @@ export const ReviewPage: React.FC = () => {
                 <ShieldAlert className="w-4 h-4" />
                 <span>Proctoring Violation Log ({data.attempt.violationCount} recorded)</span>
               </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
+              <div className="overflow-x-auto -mx-2 px-2">
+                <table className="w-full text-xs whitespace-nowrap">
                   <thead className="text-red-700 border-b border-red-200">
                     <tr>
                       <th className="text-left py-1.5 pr-3">#</th>

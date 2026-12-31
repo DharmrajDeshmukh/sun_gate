@@ -10,6 +10,7 @@ import {
   Delete,
   FileText,
   Info,
+  LayoutGrid,
   Maximize2,
   Minimize2,
   Send,
@@ -57,6 +58,7 @@ export const ExamPage: React.FC = () => {
   const [lobbyPaper, setLobbyPaper] = useState<PaperSummary | null>(null);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
   const [paletteOpen, setPaletteOpen] = useState(true);
+  const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [calcOpen, setCalcOpen] = useState(false);
   const [instructionsOpen, setInstructionsOpen] = useState(false);
   const [paperModalOpen, setPaperModalOpen] = useState(false);
@@ -413,7 +415,14 @@ export const ExamPage: React.FC = () => {
       }
     };
 
+    const isTouchDevice =
+      typeof window !== 'undefined' &&
+      (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window);
+
     const onWindowBlur = () => {
+      // Skip window.blur on touch devices so virtual keyboard / rotation never cause false warnings;
+      // visibilitychange === 'hidden' accurately catches real app/tab switches on phones & tablets.
+      if (isTouchDevice) return;
       if (!document.hidden) {
         registerViolation('WINDOW_BLUR', 'You left the exam window or switched to another application.');
       }
@@ -758,15 +767,15 @@ export const ExamPage: React.FC = () => {
   );
 
   return (
-    <div className="h-screen flex flex-col bg-[#f0f3f7] overflow-hidden select-none">
-      {/* TOP BAR (TCS iON Style) */}
-      <header className="bg-[#232f3e] text-white px-3 sm:px-4 h-14 flex items-center justify-between gap-2 shrink-0 border-b border-slate-700">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="px-2 py-1 rounded bg-amber-400 text-[#1e293b] font-black text-xs tracking-wider shrink-0">
+    <div className="h-[100dvh] flex flex-col bg-[#f0f3f7] overflow-hidden select-none">
+      {/* TOP BAR (TCS iON Style, compact on mobile) */}
+      <header className="bg-[#232f3e] text-white px-2.5 sm:px-4 h-14 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 border-b border-slate-700">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+          <div className="px-1.5 sm:px-2 py-1 rounded bg-amber-400 text-[#1e293b] font-black text-[10px] sm:text-xs tracking-wider shrink-0">
             sun_gate
           </div>
           <div className="min-w-0">
-            <div className="text-sm font-bold truncate leading-tight">
+            <div className="text-xs sm:text-sm font-bold truncate leading-tight">
               {attempt.examId}{' '}
               <span className="text-sky-300 font-medium hidden sm:inline">· {attempt.targetExam}</span>
             </div>
@@ -776,11 +785,11 @@ export const ExamPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setInstructionsOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-medium transition"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-medium transition"
           >
             <Info className="w-3.5 h-3.5 text-sky-300" />
             <span className="hidden lg:inline">View Instructions</span>
@@ -788,7 +797,7 @@ export const ExamPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setPaperModalOpen(true)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-medium transition"
+            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-xs font-medium transition"
           >
             <FileText className="w-3.5 h-3.5 text-sky-300" />
             <span className="hidden lg:inline">Question Paper</span>
@@ -796,7 +805,7 @@ export const ExamPage: React.FC = () => {
           <button
             type="button"
             onClick={() => setCalcOpen((o) => !o)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded text-xs font-semibold transition ${
               calcOpen ? 'bg-amber-500 text-slate-900' : 'bg-sky-600 hover:bg-sky-500 text-white'
             }`}
             title="Toggle GATE Virtual Scientific Calculator"
@@ -808,7 +817,7 @@ export const ExamPage: React.FC = () => {
           {/* Proctoring Warnings Counter (only when strictMode is enabled) */}
           {attempt.strictMode && (
             <div
-              className={`hidden md:inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-bold border ${
+              className={`inline-flex items-center gap-1 px-1.5 sm:px-2.5 py-1.5 rounded text-[11px] sm:text-xs font-bold border ${
                 violationCount === 0
                   ? 'bg-emerald-900/60 border-emerald-500/50 text-emerald-200'
                   : violationCount === 1
@@ -817,10 +826,24 @@ export const ExamPage: React.FC = () => {
               }`}
               title="Exam Focus Warnings (2 warnings allowed; 3rd violation auto-submits)"
             >
-              <ShieldAlert className="w-3.5 h-3.5" />
-              <span>Warnings: {Math.min(violationCount, MAX_WARNINGS)}/{MAX_WARNINGS}</span>
+              <ShieldAlert className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
+              <span className="hidden md:inline">Warnings: </span>
+              <span>{Math.min(violationCount, MAX_WARNINGS)}/{MAX_WARNINGS}</span>
             </div>
           )}
+
+          {/* Mobile / Tablet Palette Button (< lg) */}
+          <button
+            type="button"
+            onClick={() => setMobilePaletteOpen(true)}
+            className="lg:hidden inline-flex items-center gap-1 px-2 py-1.5 rounded bg-slate-700 hover:bg-slate-600 text-[11px] font-semibold text-white transition"
+            title="Open Question Palette"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-amber-300" />
+            <span>
+              {overallCounts.answered + overallCounts.answered_marked}/{attempt.questions.length}
+            </span>
+          </button>
 
           <button
             type="button"
@@ -844,23 +867,24 @@ export const ExamPage: React.FC = () => {
           {/* Live Countdown Timer (Timed) OR Gentle Elapsed Stopwatch (Untimed) */}
           {attempt.isTimed ? (
             <div
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-mono text-sm font-bold tracking-wider border ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded font-mono text-xs sm:text-sm font-bold tracking-wider border ${
                 isTimeLow
                   ? 'bg-red-600 border-red-400 text-white animate-pulse'
                   : 'bg-slate-900 border-slate-600 text-amber-300'
               }`}
               title="Remaining Time"
             >
-              <Clock className="w-4 h-4" />
+              <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 hidden sm:inline" />
               <span>{formatClock(remainingSeconds)}</span>
             </div>
           ) : (
             <div
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded font-mono text-xs sm:text-sm font-semibold border bg-emerald-950/70 border-emerald-500/50 text-emerald-200"
+              className="inline-flex items-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-1.5 rounded font-mono text-[11px] sm:text-sm font-semibold border bg-emerald-950/70 border-emerald-500/50 text-emerald-200"
               title="Untimed Mode — Elapsed Stopwatch"
             >
-              <Clock className="w-4 h-4" />
-              <span>Elapsed: {formatClock(elapsedSeconds)}</span>
+              <Clock className="w-3.5 h-3.5 hidden sm:inline" />
+              <span className="hidden sm:inline">Elapsed: </span>
+              <span>{formatClock(elapsedSeconds)}</span>
             </div>
           )}
         </div>
@@ -892,7 +916,7 @@ export const ExamPage: React.FC = () => {
         {/* LEFT WORKSPACE (~75%) */}
         <div className="flex-1 flex flex-col min-w-0 bg-white">
           {/* SECTION TABS */}
-          <div className="bg-[#e8edf3] border-b border-slate-300 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto shrink-0">
+          <div className="bg-[#e8edf3] border-b border-slate-300 px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto whitespace-nowrap no-scrollbar shrink-0">
             <span className="text-[11px] font-semibold uppercase text-slate-500 mr-1 shrink-0">Sections:</span>
             {sectionBreakdown.map((sec) => {
               const isActive = sec.section === activeSection;
@@ -957,9 +981,9 @@ export const ExamPage: React.FC = () => {
           </div>
 
           {/* QUESTION CONTENT & RESPONSE INPUT (Scrollable) */}
-          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-5 select-text">
-            <div className="max-w-4xl space-y-6">
-              <div className="text-[15px] text-slate-900">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden px-3.5 sm:px-6 py-4 sm:py-5 pb-6 select-text">
+            <div className="max-w-4xl space-y-5 sm:space-y-6">
+              <div className="text-[14px] sm:text-[15px] text-slate-900 max-w-full overflow-x-hidden">
                 <MathMarkdown content={currentQuestion.question} />
               </div>
 
@@ -974,7 +998,7 @@ export const ExamPage: React.FC = () => {
                     return (
                       <label
                         key={label}
-                        className={`flex items-start gap-3 p-3.5 rounded-lg border-2 cursor-pointer transition ${
+                        className={`flex items-start gap-3 p-3 sm:p-3.5 min-h-[48px] rounded-lg border-2 cursor-pointer transition ${
                           selected
                             ? 'border-[#2a6bb5] bg-sky-50/80'
                             : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
@@ -1008,7 +1032,7 @@ export const ExamPage: React.FC = () => {
                     return (
                       <label
                         key={label}
-                        className={`flex items-start gap-3 p-3.5 rounded-lg border-2 cursor-pointer transition ${
+                        className={`flex items-start gap-3 p-3 sm:p-3.5 min-h-[48px] rounded-lg border-2 cursor-pointer transition ${
                           checked
                             ? 'border-purple-600 bg-purple-50/80'
                             : 'border-slate-200 hover:border-slate-300 hover:bg-slate-50'
@@ -1032,11 +1056,11 @@ export const ExamPage: React.FC = () => {
 
               {/* NAT (with physical keyboard + GATE virtual numeric keypad) */}
               {currentQuestion.type === 'NAT' && (
-                <div className="pt-2 space-y-3 max-w-xs">
+                <div className="pt-2 space-y-3 w-full max-w-[320px]">
                   <div className="text-xs font-semibold text-amber-800 uppercase tracking-wide">
                     Enter Numerical Answer (type or use virtual keypad):
                   </div>
-                  <div className="bg-slate-100 border-2 border-slate-300 rounded-xl p-3 space-y-3 shadow-inner">
+                  <div className="bg-slate-100 border-2 border-slate-300 rounded-xl p-2.5 sm:p-3 space-y-2.5 sm:space-y-3 shadow-inner">
                     <input
                       type="text"
                       inputMode="decimal"
@@ -1045,13 +1069,13 @@ export const ExamPage: React.FC = () => {
                       placeholder="Enter value..."
                       className="w-full px-3 py-2.5 rounded-lg bg-white border border-slate-400 font-mono text-xl font-bold text-right text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#2a6bb5]"
                     />
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                       {['7', '8', '9', '4', '5', '6', '1', '2', '3', '-', '0', '.'].map((k) => (
                         <button
                           key={k}
                           type="button"
                           onClick={() => handleNatKeypad(k)}
-                          className="h-10 rounded-lg bg-white border border-slate-300 shadow-sm hover:bg-sky-50 active:scale-95 font-mono text-base font-bold text-slate-800 transition"
+                          className="h-11 sm:h-10 rounded-lg bg-white border border-slate-300 shadow-sm hover:bg-sky-50 active:scale-95 font-mono text-base font-bold text-slate-800 transition"
                         >
                           {k}
                         </button>
@@ -1059,7 +1083,7 @@ export const ExamPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleNatKeypad('BACKSPACE')}
-                        className="col-span-2 h-10 rounded-lg bg-amber-100 border border-amber-300 hover:bg-amber-200 text-amber-900 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                        className="col-span-2 h-11 sm:h-10 rounded-lg bg-amber-100 border border-amber-300 hover:bg-amber-200 text-amber-900 text-xs font-bold inline-flex items-center justify-center gap-1.5"
                       >
                         <Delete className="w-4 h-4" />
                         Backspace
@@ -1067,7 +1091,7 @@ export const ExamPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleNatKeypad('CLEAR')}
-                        className="h-10 rounded-lg bg-rose-100 border border-rose-300 hover:bg-rose-200 text-rose-800 text-xs font-bold"
+                        className="h-11 sm:h-10 rounded-lg bg-rose-100 border border-rose-300 hover:bg-rose-200 text-rose-800 text-xs font-bold"
                       >
                         Clear All
                       </button>
@@ -1078,67 +1102,70 @@ export const ExamPage: React.FC = () => {
             </div>
           </div>
 
-          {/* ACTION FOOTER BAR */}
-          <footer className="bg-[#f1f5f9] border-t border-slate-300 px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex flex-wrap items-center gap-2">
+          {/* ACTION FOOTER BAR (compact safe-area on mobile, unchanged on desktop) */}
+          <footer className="bg-[#f1f5f9] border-t border-slate-300 px-2.5 sm:px-5 pt-2 sm:py-2.5 pb-[calc(0.5rem+env(safe-area-inset-bottom))] flex flex-wrap items-center justify-between gap-1.5 sm:gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 onClick={handleMarkForReviewAndNext}
-                className="px-3.5 py-2 rounded border border-purple-700 bg-purple-600 hover:bg-purple-700 text-white text-xs sm:text-sm font-semibold transition"
+                className="px-2.5 sm:px-3.5 py-2 rounded border border-purple-700 bg-purple-600 hover:bg-purple-700 text-white text-[11px] sm:text-sm font-semibold transition"
               >
-                Mark for Review &amp; Next
+                <span className="sm:hidden">Review</span>
+                <span className="hidden sm:inline">Mark for Review &amp; Next</span>
               </button>
               <button
                 type="button"
                 onClick={handleClearResponse}
-                className="px-3.5 py-2 rounded border border-slate-400 bg-white hover:bg-slate-100 text-slate-800 text-xs sm:text-sm font-semibold transition"
+                className="px-2.5 sm:px-3.5 py-2 rounded border border-slate-400 bg-white hover:bg-slate-100 text-slate-800 text-[11px] sm:text-sm font-semibold transition"
               >
-                Clear Response
+                <span className="sm:hidden">Clear</span>
+                <span className="hidden sm:inline">Clear Response</span>
               </button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               <button
                 type="button"
                 disabled={activeIndex === 0}
                 onClick={handlePrevious}
-                className="inline-flex items-center gap-1 px-3 py-2 rounded border border-slate-400 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-800 text-xs sm:text-sm font-semibold transition"
+                className="inline-flex items-center gap-0.5 sm:gap-1 px-2 sm:px-3 py-2 rounded border border-slate-400 bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-800 text-[11px] sm:text-sm font-semibold transition"
               >
-                <ChevronLeft className="w-4 h-4" />
-                Previous
+                <ChevronLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                <span className="sm:hidden">Prev</span>
+                <span className="hidden sm:inline">Previous</span>
               </button>
               <button
                 type="button"
                 onClick={handleSaveAndNext}
-                className="px-4 py-2 rounded bg-[#2a6bb5] hover:bg-[#1e5596] text-white text-xs sm:text-sm font-semibold shadow-sm transition"
+                className="px-2.5 sm:px-4 py-2 rounded bg-[#2a6bb5] hover:bg-[#1e5596] text-white text-[11px] sm:text-sm font-semibold shadow-sm transition whitespace-nowrap"
               >
                 Save &amp; Next
               </button>
               <button
                 type="button"
                 onClick={() => setSubmitModalOpen(true)}
-                className="lg:hidden inline-flex items-center gap-1.5 px-3.5 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold transition"
+                className="lg:hidden inline-flex items-center gap-1 px-2.5 sm:px-3.5 py-2 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] sm:text-sm font-semibold transition"
               >
-                <Send className="w-3.5 h-3.5" />
+                <Send className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
                 Submit
               </button>
             </div>
           </footer>
         </div>
 
-        {/* Collapse/Expand Toggle Tab */}
+        {/* Collapse/Expand Toggle Tab (desktop lg+) */}
         <button
           type="button"
           onClick={() => setPaletteOpen((o) => !o)}
-          className="hidden sm:flex items-center justify-center w-4 bg-slate-200 hover:bg-slate-300 border-l border-r border-slate-300 text-slate-600 shrink-0"
+          className="hidden lg:flex items-center justify-center w-4 bg-slate-200 hover:bg-slate-300 border-l border-r border-slate-300 text-slate-600 shrink-0"
           title={paletteOpen ? 'Collapse Question Palette' : 'Expand Question Palette'}
         >
           {paletteOpen ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
         </button>
 
-        {/* RIGHT SIDEBAR PALETTE (~25%) */}
+        {/* RIGHT SIDEBAR PALETTE (desktop lg+ unchanged) */}
         {paletteOpen && (
-          <aside className="hidden sm:flex flex-col w-[270px] lg:w-[300px] xl:w-[320px] bg-[#eaf1f8] border-l border-slate-300 shrink-0 min-h-0">
+          <aside className="hidden lg:flex flex-col w-[300px] xl:w-[320px] bg-[#eaf1f8] border-l border-slate-300 shrink-0 min-h-0">
             {/* Candidate mini profile */}
             <div className="p-3 bg-white border-b border-slate-300 flex items-center gap-3 shrink-0">
               <div className="w-10 h-10 rounded-full bg-[#1e3a5f] text-white flex items-center justify-center shrink-0">
@@ -1218,13 +1245,142 @@ export const ExamPage: React.FC = () => {
         )}
       </div>
 
+      {/* MOBILE / TABLET SLIDE-OVER QUESTION PALETTE DRAWER (< lg) */}
+      {mobilePaletteOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-[1px] lg:hidden flex justify-end"
+          onClick={() => setMobilePaletteOpen(false)}
+        >
+          <div
+            className="w-[88vw] max-w-[340px] h-full bg-[#eaf1f8] shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 bg-[#1e3a5f] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2 font-bold text-sm">
+                <LayoutGrid className="w-4 h-4 text-amber-300" />
+                <span>Question Palette</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobilePaletteOpen(false)}
+                className="p-1.5 rounded hover:bg-white/15"
+                aria-label="Close palette"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick action shortcuts for mobile */}
+            <div className="px-3 py-2 bg-white border-b border-slate-200 flex items-center gap-2 text-xs shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobilePaletteOpen(false);
+                  setInstructionsOpen(true);
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold"
+              >
+                <Info className="w-3.5 h-3.5 text-sky-600" /> Instructions
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMobilePaletteOpen(false);
+                  setPaperModalOpen(true);
+                }}
+                className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded bg-slate-100 hover:bg-slate-200 text-slate-800 font-semibold"
+              >
+                <FileText className="w-3.5 h-3.5 text-sky-600" /> Full Paper
+              </button>
+            </div>
+
+            {/* 5-state legend */}
+            <div className="p-3 border-b border-slate-300 bg-white/90 grid grid-cols-2 gap-x-2 gap-y-2 text-[11px] shrink-0">
+              <div className="flex items-center gap-2">
+                <GatePaletteBadge status="answered" label={overallCounts.answered} size="sm" />
+                <span className="text-slate-700 font-medium">Answered</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <GatePaletteBadge status="not_answered" label={overallCounts.not_answered} size="sm" />
+                <span className="text-slate-700 font-medium">Not Answered</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <GatePaletteBadge status="not_visited" label={overallCounts.not_visited} size="sm" />
+                <span className="text-slate-700 font-medium">Not Visited</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <GatePaletteBadge status="marked" label={overallCounts.marked} size="sm" />
+                <span className="text-slate-700 font-medium">Marked</span>
+              </div>
+              <div className="col-span-2 flex items-center gap-2">
+                <GatePaletteBadge status="answered_marked" label={overallCounts.answered_marked} size="sm" />
+                <span className="text-slate-700 font-medium">
+                  Ans &amp; Marked <span className="text-emerald-700 font-bold">(evaluated)</span>
+                </span>
+              </div>
+            </div>
+
+            {/* Section filter strip */}
+            <div className="px-3 py-2 bg-[#2a6bb5] text-white flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+              {sectionBreakdown.map((sec) => (
+                <button
+                  key={sec.section}
+                  type="button"
+                  onClick={() => handleSelectSection(sec.section)}
+                  className={`px-2.5 py-1 rounded text-[11px] font-bold whitespace-nowrap ${
+                    sec.section === activeSection ? 'bg-white text-[#1e3a5f]' : 'bg-white/15 text-white'
+                  }`}
+                >
+                  {sec.section}
+                </button>
+              ))}
+            </div>
+
+            {/* Clickable question grid (auto-closes drawer on tap!) */}
+            <div className="flex-1 overflow-y-auto p-3">
+              <div className="grid grid-cols-5 gap-2.5 justify-items-center">
+                {sectionQuestions.map(({ q, idx }) => {
+                  const st = responses[q.key]?.status || 'not_visited';
+                  return (
+                    <GatePaletteBadge
+                      key={q.key}
+                      status={st}
+                      label={q.attemptNumber}
+                      active={idx === activeIndex}
+                      onClick={() => {
+                        goToIndex(idx);
+                        setMobilePaletteOpen(false);
+                      }}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="p-3 bg-white border-t border-slate-300 pb-[calc(0.75rem+env(safe-area-inset-bottom))] shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobilePaletteOpen(false);
+                  setSubmitModalOpen(true);
+                }}
+                className="w-full py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold inline-flex items-center justify-center gap-2"
+              >
+                <Send className="w-4 h-4" />
+                Submit Exam
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* DRAGGABLE GATE VIRTUAL SCIENTIFIC CALCULATOR */}
       <ScientificCalculator open={calcOpen} onClose={() => setCalcOpen(false)} />
 
       {/* VIEW INSTRUCTIONS MODAL */}
       {instructionsOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-[94vw] max-h-[90dvh] flex flex-col overflow-hidden">
             <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold">
                 <BookOpen className="w-4 h-4 text-amber-300" />
@@ -1289,8 +1445,8 @@ export const ExamPage: React.FC = () => {
 
       {/* VIEW FULL QUESTION PAPER MODAL (No answers/topics shown!) */}
       {paperModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-full max-h-[88vh] flex flex-col overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-4xl w-[94vw] max-h-[90dvh] flex flex-col overflow-hidden">
             <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between">
               <div className="flex items-center gap-2 font-bold">
                 <FileText className="w-4 h-4 text-amber-300" />
@@ -1352,8 +1508,8 @@ export const ExamPage: React.FC = () => {
 
       {/* PROCTORING WARNING MODAL (Warnings 1 & 2 before Auto-Submit) */}
       {warningModal.open && (
-        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl border-2 border-red-500 max-w-md w-full overflow-hidden">
+        <div className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border-2 border-red-500 max-w-md w-[94vw] max-h-[90dvh] overflow-y-auto">
             <div
               className={`px-5 py-4 text-white flex items-center gap-3 ${
                 warningModal.count >= MAX_WARNINGS ? 'bg-red-700' : 'bg-amber-600'
@@ -1421,8 +1577,8 @@ export const ExamPage: React.FC = () => {
 
       {/* SUBMIT CONFIRMATION MODAL */}
       {submitModalOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-full overflow-hidden">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-2 sm:p-4">
+          <div className="bg-white rounded-xl shadow-2xl max-w-2xl w-[94vw] max-h-[90dvh] overflow-y-auto">
             <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between">
               <h3 className="font-bold">Exam Submission Summary</h3>
               <button type="button" onClick={() => setSubmitModalOpen(false)} className="p-1 rounded hover:bg-white/15">

@@ -180,7 +180,7 @@ export const AnalyticsPage: React.FC = () => {
         {!loading && data && (
           <>
             {/* KPI Summary Cards */}
-            <div className="grid grid-cols-2 lg:grid-cols-6 gap-3.5">
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5">
               <KpiCard
                 icon={<Award className="w-4 h-4 text-[#2a6bb5]" />}
                 label="Sunday Tests Taken"
@@ -365,11 +365,11 @@ export const AnalyticsPage: React.FC = () => {
                       <BarChart
                         data={data.topics}
                         layout="vertical"
-                        margin={{ top: 5, right: 25, left: 20, bottom: 5 }}
+                        margin={{ top: 5, right: 16, left: 4, bottom: 5 }}
                       >
                         <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                        <XAxis type="number" domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} />
-                        <YAxis type="category" dataKey="topic" width={145} tick={{ fontSize: 11 }} />
+                        <XAxis type="number" domain={[0, 100]} unit="%" tick={{ fontSize: 10 }} />
+                        <YAxis type="category" dataKey="topic" width={105} tick={{ fontSize: 10 }} />
                         <Tooltip
                           formatter={(val: any, _name: any, props: any) => [
                             `${formatScore(Number(val), 1)}% (${props.payload.correct}/${props.payload.attempted} correct, avg ${formatScore(props.payload.avgMarks, 2)} marks)`,
@@ -468,7 +468,7 @@ export const AnalyticsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto -mx-2 px-2">
                 <table className="w-full text-sm">
                   <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
                     <tr>
@@ -590,13 +590,13 @@ const KpiCard: React.FC<{
   sub: string;
   danger?: boolean;
 }> = ({ icon, label, value, sub, danger = false }) => (
-  <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm flex flex-col justify-between gap-2">
-    <div className="flex items-center justify-between text-xs font-semibold text-slate-500">
+  <div className="bg-white rounded-xl border border-slate-200 p-3 sm:p-4 shadow-sm flex flex-col justify-between gap-1.5 sm:gap-2 min-w-0">
+    <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-semibold text-slate-500">
       <span className="truncate">{label}</span>
       <span className="shrink-0">{icon}</span>
     </div>
-    <div className={`text-2xl font-bold tracking-tight ${danger ? 'text-rose-600' : 'text-slate-900'}`}>{value}</div>
-    <div className="text-[11px] text-slate-500 truncate" title={sub}>{sub}</div>
+    <div className={`text-xl sm:text-2xl font-bold tracking-tight ${danger ? 'text-rose-600' : 'text-slate-900'}`}>{value}</div>
+    <div className="text-[10px] sm:text-[11px] text-slate-500 truncate" title={sub}>{sub}</div>
   </div>
 );
 
@@ -605,7 +605,7 @@ const ChartCard: React.FC<{ title: string; subtitle: string; children: React.Rea
   subtitle,
   children,
 }) => (
-  <div className="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
+  <div className="bg-white rounded-xl border border-slate-200 p-3.5 sm:p-5 shadow-sm overflow-hidden">
     <div className="mb-3">
       <h3 className="text-sm font-bold text-slate-900">{title}</h3>
       <p className="text-xs text-slate-500">{subtitle}</p>

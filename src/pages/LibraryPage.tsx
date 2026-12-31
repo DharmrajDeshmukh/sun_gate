@@ -171,7 +171,7 @@ export const LibraryPage: React.FC = () => {
 
         {!loading && papers.length > 0 && viewMode === 'table' && (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto -mx-2 px-2">
               <table className="w-full text-sm">
                 <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
                   <tr>
@@ -363,7 +363,7 @@ export const LibraryPage: React.FC = () => {
         )}
 
         {!loading && papers.length > 0 && viewMode === 'cards' && (
-          <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {papers.map((p) => {
               const locked = isPaperLocked(p);
               if (locked) {
@@ -487,7 +487,7 @@ export const LibraryPage: React.FC = () => {
           onClick={() => setSyllabusPaper(null)}
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden"
+            className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-[94vw] max-h-[90dvh] flex flex-col overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between">
@@ -595,8 +595,8 @@ export const LibraryPage: React.FC = () => {
       )}
 
       {leaderboardPaper && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
-          <div className="max-w-3xl w-full relative">
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-2 sm:p-4">
+          <div className="max-w-3xl w-[94vw] max-h-[90dvh] overflow-y-auto relative">
             <button
               type="button"
               onClick={() => setLeaderboardPaper(null)}

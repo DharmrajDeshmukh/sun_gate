@@ -71,8 +71,8 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, exa
         <span className="text-xs text-sky-100">{entries.length} ranked</span>
       </div>
 
-      <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+      <div className="overflow-x-auto -mx-2 px-2">
+        <table className="w-full text-xs sm:text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
             <tr>
               <th className="text-center px-3 py-3 w-16">Rank</th>

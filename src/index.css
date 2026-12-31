@@ -9,13 +9,23 @@
   body,
   #root {
     min-height: 100%;
+    overflow-x: hidden;
   }
 
   body {
     font-family: Inter, 'Segoe UI', Roboto, system-ui, -apple-system, sans-serif;
     background-color: #f4f6f9;
     color: #0f172a;
+    -webkit-tap-highlight-color: transparent;
   }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 /* Authentic TCS iON GATE palette polygon shapes */
@@ -107,12 +117,23 @@
   color: #38bdf8;
 }
 
-/* KaTeX display spacing */
+/* KaTeX display spacing & mobile overflow safety */
+.math-content {
+  max-width: 100%;
+  overflow-wrap: break-word;
+}
+
 .math-content .katex-display {
   margin: 0.75rem 0;
+  max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
   padding: 0.25rem 0;
+}
+
+.math-content pre {
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .math-content table {

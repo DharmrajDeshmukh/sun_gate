@@ -498,7 +498,7 @@ export const ImportPage: React.FC = () => {
                     Spoiler-Free: Questions, options, answers &amp; solutions hidden until review
                   </span>
                 </div>
-                <div className="overflow-x-auto">
+                <div className="overflow-x-auto -mx-2 px-2">
                   <table className="w-full text-xs">
                     <thead className="bg-slate-50/70 text-slate-500 uppercase border-b border-slate-200">
                       <tr>

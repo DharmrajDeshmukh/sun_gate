@@ -132,8 +132,8 @@ export const PaperPromptModal: React.FC<PaperPromptModalProps> = ({ open, onClos
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/65 flex items-center justify-center p-4">
-      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-slate-900/65 flex items-center justify-center p-2 sm:p-4">
+      <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-[94vw] max-h-[90dvh] flex flex-col overflow-hidden">
         <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2 font-bold">
             <Sparkles className="w-4 h-4 text-amber-300" />

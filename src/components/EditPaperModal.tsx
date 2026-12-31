@@ -96,10 +96,10 @@ export const EditPaperModal: React.FC<EditPaperModalProps> = ({ paper, onClose, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-2 sm:p-4">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full overflow-hidden"
+        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-[94vw] max-h-[90dvh] flex flex-col overflow-hidden"
       >
         <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between">
           <div className="font-bold">Edit Paper Settings — {paper.examId}</div>
