@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import { Check, Copy, Sparkles, X } from 'lucide-react';
 
 interface PaperPromptModalProps {
@@ -112,56 +112,16 @@ EXPLANATION: [Exact calculation steps + final rounded value.]
 <<<END_PAPER>>>`;
 
 export const PaperPromptModal: React.FC<PaperPromptModalProps> = ({ open, onClose }) => {
-  const [examId, setExamId] = useState('');
-  const [sundayDate, setSundayDate] = useState('');
-  const [targetExam, setTargetExam] = useState('');
-  const [syllabus, setSyllabus] = useState('');
-  const [totalQuestions, setTotalQuestions] = useState('');
-  const [totalMarks, setTotalMarks] = useState('');
-  const [durationMinutes, setDurationMinutes] = useState('');
   const [copied, setCopied] = useState(false);
-
-  const filledPrompt = useMemo(() => {
-    let out = RAW_TEMPLATE;
-    if (examId.trim()) {
-      out = out.replace('[e.g., SUN_2027_W01]', examId.trim());
-      out = out.replace('EXAM_ID: [same as input]', `EXAM_ID: ${examId.trim()}`);
-    }
-    if (sundayDate.trim()) {
-      out = out.replace('[e.g., 2027-01-03]', sundayDate.trim());
-      out = out.replace('SUNDAY_DATE: [YYYY-MM-DD]', `SUNDAY_DATE: ${sundayDate.trim()}`);
-    }
-    if (targetExam.trim()) {
-      out = out.replace('[e.g., GATE DA / GATE CSE]', targetExam.trim());
-      out = out.replace('TARGET_EXAM: [GATE DA / GATE CSE]', `TARGET_EXAM: ${targetExam.trim()}`);
-    }
-    if (syllabus.trim()) {
-      out = out.replace('[Paste exact chapters/topics here]', syllabus.trim());
-      out = out.replace('SYLLABUS: [comma-separated topics]', `SYLLABUS: ${syllabus.trim()}`);
-    }
-    if (totalQuestions.trim()) {
-      out = out.replace('[e.g., 30]', totalQuestions.trim());
-      out = out.replace('TOTAL_QUESTIONS: [integer]', `TOTAL_QUESTIONS: ${totalQuestions.trim()}`);
-    }
-    if (totalMarks.trim()) {
-      out = out.replace('[e.g., 50]', totalMarks.trim());
-      out = out.replace('TOTAL_MARKS: [integer]', `TOTAL_MARKS: ${totalMarks.trim()}`);
-    }
-    if (durationMinutes.trim()) {
-      out = out.replace('[e.g., 90]', durationMinutes.trim());
-      out = out.replace('DURATION_MINUTES: [integer]', `DURATION_MINUTES: ${durationMinutes.trim()}`);
-    }
-    return out;
-  }, [examId, sundayDate, targetExam, syllabus, totalQuestions, totalMarks, durationMinutes]);
 
   if (!open) return null;
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(filledPrompt);
+      await navigator.clipboard.writeText(RAW_TEMPLATE);
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = filledPrompt;
+      ta.value = RAW_TEMPLATE;
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
@@ -186,86 +146,13 @@ export const PaperPromptModal: React.FC<PaperPromptModalProps> = ({ open, onClos
 
         <div className="p-5 overflow-y-auto space-y-4">
           <div className="text-xs text-slate-600">
-            Optionally fill in the details below to live-substitute them into the prompt, then click <strong>Copy Prompt</strong> and paste it into any AI model to generate a ready-to-import Sunday paper.
-          </div>
-
-          {/* Quick-fill inputs */}
-          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">EXAM_ID</label>
-              <input
-                type="text"
-                value={examId}
-                onChange={(e) => setExamId(e.target.value)}
-                placeholder="SUN_2027_W02"
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">SUNDAY_DATE</label>
-              <input
-                type="date"
-                value={sundayDate}
-                onChange={(e) => setSundayDate(e.target.value)}
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">TARGET_EXAM</label>
-              <input
-                type="text"
-                value={targetExam}
-                onChange={(e) => setTargetExam(e.target.value)}
-                placeholder="GATE DA"
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">TOTAL_QUESTIONS</label>
-              <input
-                type="number"
-                value={totalQuestions}
-                onChange={(e) => setTotalQuestions(e.target.value)}
-                placeholder="30"
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">TOTAL_MARKS</label>
-              <input
-                type="number"
-                value={totalMarks}
-                onChange={(e) => setTotalMarks(e.target.value)}
-                placeholder="50"
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div>
-              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">DURATION_MINUTES</label>
-              <input
-                type="number"
-                value={durationMinutes}
-                onChange={(e) => setDurationMinutes(e.target.value)}
-                placeholder="90"
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="block text-[10px] font-bold uppercase text-slate-500 mb-1">SYLLABUS</label>
-              <input
-                type="text"
-                value={syllabus}
-                onChange={(e) => setSyllabus(e.target.value)}
-                placeholder="Linear Algebra, Probability, Calculus"
-                className="w-full px-2.5 py-1.5 rounded border border-slate-300 text-xs bg-white"
-              />
-            </div>
+            Click <strong>Copy Prompt</strong> and paste it into any AI model to generate a ready-to-import Sunday paper.
           </div>
 
           {/* Prompt text */}
           <div className="relative">
-            <pre className="p-4 rounded-xl bg-slate-900 text-slate-100 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-[380px] whitespace-pre-wrap border border-slate-700">
-              {filledPrompt}
+            <pre className="p-4 rounded-xl bg-slate-900 text-slate-100 font-mono text-[11px] leading-relaxed overflow-x-auto max-h-[460px] whitespace-pre-wrap border border-slate-700">
+              {RAW_TEMPLATE}
             </pre>
           </div>
         </div>

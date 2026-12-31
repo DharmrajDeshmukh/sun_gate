@@ -350,3 +350,6 @@ begin
     alter publication supabase_realtime add table public.papers;
   end if;
 end $$;
+
+-- 8. FORCE POSTGREST SCHEMA CACHE RELOAD (fixes PGRST205 immediately)
+notify pgrst, 'reload schema';
