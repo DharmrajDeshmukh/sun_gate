@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatDate, formatScore } from '../lib/format';
 import type { PaperSummary } from '../types';
 import { AppShell } from '../components/AppShell';
@@ -28,6 +29,7 @@ import { LeaderboardPanel } from '../components/LeaderboardPanel';
 
 export const LibraryPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user, requireStudent } = useAuth();
   const [papers, setPapers] = useState<PaperSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +58,11 @@ export const LibraryPage: React.FC = () => {
     loadPapers();
     const unsub = api.subscribeToPapers(() => loadPapers(true));
     return unsub;
-  }, []);
+  }, [user?.regNo]);
+
+  const requestStartPaper = (p: PaperSummary) => {
+    requireStudent(() => setLaunchPaper(p));
+  };
 
   const handleStartConfirm = async (opts: {
     shuffleQuestions: boolean;
@@ -257,7 +263,7 @@ export const LibraryPage: React.FC = () => {
                               <WaitingLobbyCard
                                 paper={p}
                                 serverOffsetMs={serverOffsetMs}
-                                onUnlockedStart={() => setLaunchPaper(p)}
+                                onUnlockedStart={() => requestStartPaper(p)}
                                 compact
                               />
                             ) : (
@@ -272,7 +278,7 @@ export const LibraryPage: React.FC = () => {
                                 )}
                                 <button
                                   type="button"
-                                  onClick={() => setLaunchPaper(p)}
+                                  onClick={() => requestStartPaper(p)}
                                   className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-white text-xs font-semibold ${
                                     p.isScheduled && p.status === 'Pending'
                                       ? 'bg-emerald-600 hover:bg-emerald-700'
@@ -351,7 +357,7 @@ export const LibraryPage: React.FC = () => {
                     key={p.id}
                     paper={p}
                     serverOffsetMs={serverOffsetMs}
-                    onUnlockedStart={() => setLaunchPaper(p)}
+                    onUnlockedStart={() => requestStartPaper(p)}
                   />
                 );
               }
@@ -402,7 +408,7 @@ export const LibraryPage: React.FC = () => {
                   <div className="flex items-center gap-2 pt-3 border-t border-slate-100">
                     <button
                       type="button"
-                      onClick={() => setLaunchPaper(p)}
+                      onClick={() => requestStartPaper(p)}
                       className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white text-xs font-semibold"
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />

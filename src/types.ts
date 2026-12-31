@@ -16,15 +16,14 @@ export interface ViolationLog {
 }
 
 export interface UserProfile {
-  id: string;
-  email: string;
+  regNo: string;
   displayName: string;
   avatarColor: string;
   isLocal: boolean;
 }
 
 export interface MemberProfile {
-  id: string;
+  regNo: string;
   displayName: string;
   avatarColor: string;
   createdAt: string;
@@ -37,11 +36,14 @@ export interface PaperScheduleOptions {
   scheduledStartAt?: string | null;
   isTimed?: boolean;
   strictMode?: boolean;
+  createdByRegNo?: string | null;
   createdByName?: string;
 }
 
 export interface LeaderboardEntry {
-  displayName: string;
+  rank: number;
+  studentName: string;
+  studentRegNo: string;
   avatarColor: string;
   totalScore: number;
   maxScore: number;
@@ -49,7 +51,6 @@ export interface LeaderboardEntry {
   accuracy: number;
   timeTakenSec: number;
   submittedAt: string;
-  rank: number;
 }
 
 export interface PaperSummary {
@@ -69,6 +70,7 @@ export interface PaperSummary {
   isTimed: boolean;
   strictMode: boolean;
   createdBy?: string | null;
+  createdByRegNo?: string | null;
   createdByName: string;
   canEdit?: boolean;
   createdAt: string;

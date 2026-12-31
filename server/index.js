@@ -41,7 +41,7 @@ app.get('/api/server-time', (_req, res) => {
 app.get('/api/members', (_req, res) => {
   res.json([
     {
-      id: 'local',
+      regNo: 'LOCAL',
       displayName: 'Local Candidate',
       avatarColor: '#2a6bb5',
       createdAt: new Date().toISOString(),
@@ -226,7 +226,9 @@ app.get('/api/papers/:id/leaderboard', (req, res) => {
       rank = idx + 1;
     }
     return {
-      displayName: `Local Attempt #${r.id}`,
+      rank,
+      studentName: `Local Attempt #${r.id}`,
+      studentRegNo: 'LOCAL',
       avatarColor: '#2a6bb5',
       totalScore: r.total_score ?? 0,
       maxScore: r.max_score ?? 0,
@@ -234,7 +236,6 @@ app.get('/api/papers/:id/leaderboard', (req, res) => {
       accuracy: r.accuracy ?? 0,
       timeTakenSec: r.time_taken_sec ?? 0,
       submittedAt: r.submitted_at,
-      rank,
     };
   });
 

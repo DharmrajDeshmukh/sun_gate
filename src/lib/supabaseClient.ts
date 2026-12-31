@@ -22,7 +22,6 @@ function isValidSupabaseUrl(value: string): boolean {
 function isValidSupabaseKey(value: string): boolean {
   if (!value) return false;
   if (/YOUR_ANON|YOUR_KEY|PASTE_YOUR_|placeholder/i.test(value)) return false;
-  // Accept both legacy anon JWT keys (eyJ...) and new publishable keys (sb_publishable_...)
   if (value.startsWith('sb_publishable_')) return value.length > 15;
   if (value.startsWith('eyJ')) return value.length > 20;
   return value.length >= 20;
@@ -43,9 +42,9 @@ export const configWarning: string | null =
 export const supabase: SupabaseClient | null = isSharedMode
   ? createClient(url, apiKey, {
       auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-        detectSessionInUrl: true,
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
       },
     })
   : null;

@@ -1,65 +1,43 @@
 -- ============================================================
 -- sun_gate Shared Cloud Schema (Supabase / PostgreSQL)
--- Paste this entire file into Supabase SQL Editor and click Run.
+-- Zero-Auth Version: Uses Name + Registration No (`students`)
+-- Safe & idempotent: run once in Supabase SQL Editor.
 -- ============================================================
 
--- 1. PROFILES (extends auth.users)
-create table if not exists public.profiles (
-  id uuid primary key references auth.users(id) on delete cascade,
+-- Clean up legacy auth trigger if it existed from an earlier schema
+drop trigger if exists on_auth_user_created on auth.users;
+drop function if exists public.handle_new_user();
+
+-- 1. STUDENTS (simple Name + Registration No directory)
+create table if not exists public.students (
+  reg_no text primary key,
   display_name text not null,
   avatar_color text not null default '#2a6bb5',
   created_at timestamptz not null default now()
 );
 
-alter table public.profiles enable row level security;
+alter table public.students enable row level security;
 
-drop policy if exists "Profiles readable by authenticated users" on public.profiles;
-create policy "Profiles readable by authenticated users"
-  on public.profiles for select
-  to authenticated
+drop policy if exists "Students readable by all" on public.students;
+create policy "Students readable by all"
+  on public.students for select
+  to anon, authenticated
   using (true);
 
-drop policy if exists "Users can insert own profile" on public.profiles;
-create policy "Users can insert own profile"
-  on public.profiles for insert
-  to authenticated
-  with check (auth.uid() = id);
+drop policy if exists "Students insertable by all" on public.students;
+create policy "Students insertable by all"
+  on public.students for insert
+  to anon, authenticated
+  with check (true);
 
-drop policy if exists "Users can update own profile" on public.profiles;
-create policy "Users can update own profile"
-  on public.profiles for update
-  to authenticated
-  using (auth.uid() = id)
-  with check (auth.uid() = id);
+drop policy if exists "Students updatable by all" on public.students;
+create policy "Students updatable by all"
+  on public.students for update
+  to anon, authenticated
+  using (true)
+  with check (true);
 
--- Auto-create profile row when a new user signs up
-create or replace function public.handle_new_user()
-returns trigger
-language plpgsql
-security definer set search_path = public
-as $$
-declare
-  colors text[] := array['#2a6bb5', '#0f766e', '#7c3aed', '#b45309', '#be123c', '#1d4ed8', '#15803d', '#9333ea'];
-  chosen_color text;
-begin
-  chosen_color := colors[1 + floor(random() * array_length(colors, 1))::int];
-  insert into public.profiles (id, display_name, avatar_color)
-  values (
-    new.id,
-    coalesce(nullif(trim(new.raw_user_meta_data ->> 'display_name'), ''), split_part(new.email, '@', 1)),
-    coalesce(nullif(trim(new.raw_user_meta_data ->> 'avatar_color'), ''), chosen_color)
-  )
-  on conflict (id) do nothing;
-  return new;
-end;
-$$;
-
-drop trigger if exists on_auth_user_created on auth.users;
-create trigger on_auth_user_created
-  after insert on auth.users
-  for each row execute procedure public.handle_new_user();
-
--- 2. PAPERS (shared across all authenticated users)
+-- 2. PAPERS (shared across all students)
 create table if not exists public.papers (
   id bigint generated always as identity primary key,
   exam_id text not null unique,
@@ -76,36 +54,66 @@ create table if not exists public.papers (
   is_timed boolean not null default true,
   strict_mode boolean not null default false,
   raw_content text not null,
-  created_by uuid references public.profiles(id) on delete set null default auth.uid(),
+  created_by_reg_no text,
+  created_by_name text not null default 'Member',
   created_at timestamptz not null default now()
 );
+
+-- Safe migrations if upgrading from the earlier auth.users schema
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'papers' and column_name = 'created_by_reg_no'
+  ) then
+    alter table public.papers add column created_by_reg_no text;
+  end if;
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'papers' and column_name = 'created_by_name'
+  ) then
+    alter table public.papers add column created_by_name text not null default 'Member';
+  end if;
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'papers' and column_name = 'created_by'
+  ) then
+    alter table public.papers alter column created_by drop not null;
+    alter table public.papers alter column created_by drop default;
+  end if;
+end $$;
 
 alter table public.papers enable row level security;
 
 drop policy if exists "Papers readable by all authenticated users" on public.papers;
-create policy "Papers readable by all authenticated users"
+drop policy if exists "Authenticated users can publish papers" on public.papers;
+drop policy if exists "Only creator can update own paper" on public.papers;
+drop policy if exists "Only creator can delete own paper" on public.papers;
+
+drop policy if exists "Papers readable by all" on public.papers;
+create policy "Papers readable by all"
   on public.papers for select
-  to authenticated
+  to anon, authenticated
   using (true);
 
-drop policy if exists "Authenticated users can publish papers" on public.papers;
-create policy "Authenticated users can publish papers"
+drop policy if exists "Papers insertable by all" on public.papers;
+create policy "Papers insertable by all"
   on public.papers for insert
-  to authenticated
-  with check (auth.uid() = created_by);
+  to anon, authenticated
+  with check (true);
 
-drop policy if exists "Only creator can update own paper" on public.papers;
-create policy "Only creator can update own paper"
+drop policy if exists "Papers updatable by all" on public.papers;
+create policy "Papers updatable by all"
   on public.papers for update
-  to authenticated
-  using (auth.uid() = created_by)
-  with check (auth.uid() = created_by);
+  to anon, authenticated
+  using (true)
+  with check (true);
 
-drop policy if exists "Only creator can delete own paper" on public.papers;
-create policy "Only creator can delete own paper"
+drop policy if exists "Papers deletable by all" on public.papers;
+create policy "Papers deletable by all"
   on public.papers for delete
-  to authenticated
-  using (auth.uid() = created_by);
+  to anon, authenticated
+  using (true);
 
 -- 3. QUESTIONS (shared with papers)
 create table if not exists public.questions (
@@ -137,48 +145,40 @@ create index if not exists idx_questions_paper on public.questions(paper_id);
 alter table public.questions enable row level security;
 
 drop policy if exists "Questions readable by all authenticated users" on public.questions;
-create policy "Questions readable by all authenticated users"
+drop policy if exists "Paper creator can insert questions" on public.questions;
+drop policy if exists "Paper creator can update questions" on public.questions;
+drop policy if exists "Paper creator can delete questions" on public.questions;
+
+drop policy if exists "Questions readable by all" on public.questions;
+create policy "Questions readable by all"
   on public.questions for select
-  to authenticated
+  to anon, authenticated
   using (true);
 
-drop policy if exists "Paper creator can insert questions" on public.questions;
-create policy "Paper creator can insert questions"
+drop policy if exists "Questions insertable by all" on public.questions;
+create policy "Questions insertable by all"
   on public.questions for insert
-  to authenticated
-  with check (
-    exists (
-      select 1 from public.papers p
-      where p.id = paper_id and p.created_by = auth.uid()
-    )
-  );
+  to anon, authenticated
+  with check (true);
 
-drop policy if exists "Paper creator can update questions" on public.questions;
-create policy "Paper creator can update questions"
+drop policy if exists "Questions updatable by all" on public.questions;
+create policy "Questions updatable by all"
   on public.questions for update
-  to authenticated
-  using (
-    exists (
-      select 1 from public.papers p
-      where p.id = paper_id and p.created_by = auth.uid()
-    )
-  );
+  to anon, authenticated
+  using (true)
+  with check (true);
 
-drop policy if exists "Paper creator can delete questions" on public.questions;
-create policy "Paper creator can delete questions"
+drop policy if exists "Questions deletable by all" on public.questions;
+create policy "Questions deletable by all"
   on public.questions for delete
-  to authenticated
-  using (
-    exists (
-      select 1 from public.papers p
-      where p.id = paper_id and p.created_by = auth.uid()
-    )
-  );
+  to anon, authenticated
+  using (true);
 
--- 4. ATTEMPTS (strictly private per user)
+-- 4. ATTEMPTS (scoped by student_reg_no in app UI; summary ranked via RPC)
 create table if not exists public.attempts (
   id bigint generated always as identity primary key,
-  user_id uuid not null references public.profiles(id) on delete cascade default auth.uid(),
+  student_reg_no text not null,
+  student_name text not null,
   paper_id bigint not null references public.papers(id) on delete cascade,
   status text not null default 'in_progress' check (status in ('in_progress', 'completed')),
   shuffle_seed bigint not null,
@@ -207,58 +207,90 @@ create table if not exists public.attempts (
   question_timings_json jsonb not null default '{}'::jsonb
 );
 
-create index if not exists idx_attempts_user on public.attempts(user_id);
+-- Safe migrations if upgrading from the earlier auth.users schema
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'attempts' and column_name = 'student_reg_no'
+  ) then
+    alter table public.attempts add column student_reg_no text not null default 'LEGACY';
+  end if;
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'attempts' and column_name = 'student_name'
+  ) then
+    alter table public.attempts add column student_name text not null default 'Candidate';
+  end if;
+  if exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'attempts' and column_name = 'user_id'
+  ) then
+    alter table public.attempts alter column user_id drop not null;
+    alter table public.attempts alter column user_id drop default;
+  end if;
+end $$;
+
+create index if not exists idx_attempts_student_reg on public.attempts(student_reg_no);
 create index if not exists idx_attempts_paper on public.attempts(paper_id);
 
 alter table public.attempts enable row level security;
 
 drop policy if exists "Users can view only own attempts" on public.attempts;
-create policy "Users can view only own attempts"
-  on public.attempts for select
-  to authenticated
-  using (auth.uid() = user_id);
-
 drop policy if exists "Users can insert only own attempts" on public.attempts;
-create policy "Users can insert only own attempts"
-  on public.attempts for insert
-  to authenticated
-  with check (auth.uid() = user_id);
-
 drop policy if exists "Users can update only own attempts" on public.attempts;
-create policy "Users can update only own attempts"
-  on public.attempts for update
-  to authenticated
-  using (auth.uid() = user_id)
-  with check (auth.uid() = user_id);
-
 drop policy if exists "Users can delete only own attempts" on public.attempts;
-create policy "Users can delete only own attempts"
-  on public.attempts for delete
-  to authenticated
-  using (auth.uid() = user_id);
 
--- 5. SAFE LEADERBOARD RPC (no raw answers or private analytics exposed!)
--- Uses each user's BEST completed attempt for the given paper.
+drop policy if exists "Attempts readable by all" on public.attempts;
+create policy "Attempts readable by all"
+  on public.attempts for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Attempts insertable by all" on public.attempts;
+create policy "Attempts insertable by all"
+  on public.attempts for insert
+  to anon, authenticated
+  with check (true);
+
+drop policy if exists "Attempts updatable by all" on public.attempts;
+create policy "Attempts updatable by all"
+  on public.attempts for update
+  to anon, authenticated
+  using (true)
+  with check (true);
+
+drop policy if exists "Attempts deletable by all" on public.attempts;
+create policy "Attempts deletable by all"
+  on public.attempts for delete
+  to anon, authenticated
+  using (true);
+
+-- 5. SAFE LEADERBOARD RPC (best completed attempt per student_reg_no)
+-- Returns summary columns only — zero raw answers or private history!
+drop function if exists public.paper_leaderboard(bigint);
 create or replace function public.paper_leaderboard(p_paper_id bigint)
 returns table (
-  display_name text,
+  rank bigint,
+  student_name text,
+  student_reg_no text,
   avatar_color text,
   total_score double precision,
   max_score double precision,
   score_percent double precision,
   accuracy double precision,
   time_taken_sec integer,
-  submitted_at timestamptz,
-  rank bigint
+  submitted_at timestamptz
 )
 language sql
 security definer
 set search_path = public
 stable
 as $$
-  with best_per_user as (
-    select distinct on (a.user_id)
-      a.user_id,
+  with best_per_student as (
+    select distinct on (upper(trim(a.student_reg_no)))
+      upper(trim(a.student_reg_no)) as reg_no,
+      a.student_name,
       a.total_score,
       a.max_score,
       a.score_percent,
@@ -268,26 +300,33 @@ as $$
     from public.attempts a
     where a.paper_id = p_paper_id
       and a.status = 'completed'
-    order by a.user_id, a.total_score desc nulls last, a.accuracy desc nulls last, a.time_taken_sec asc
+    order by
+      upper(trim(a.student_reg_no)),
+      a.total_score desc nulls last,
+      a.accuracy desc nulls last,
+      a.time_taken_sec asc
   )
   select
-    coalesce(pr.display_name, 'Candidate') as display_name,
-    coalesce(pr.avatar_color, '#2a6bb5') as avatar_color,
+    dense_rank() over (
+      order by b.total_score desc nulls last, b.accuracy desc nulls last, b.time_taken_sec asc
+    ) as rank,
+    coalesce(st.display_name, b.student_name, 'Student') as student_name,
+    b.reg_no as student_reg_no,
+    coalesce(st.avatar_color, '#2a6bb5') as avatar_color,
     b.total_score,
     b.max_score,
     b.score_percent,
     b.accuracy,
     b.time_taken_sec,
-    b.submitted_at,
-    dense_rank() over (order by b.total_score desc nulls last, b.accuracy desc nulls last, b.time_taken_sec asc) as rank
-  from best_per_user b
-  left join public.profiles pr on pr.id = b.user_id
+    b.submitted_at
+  from best_per_student b
+  left join public.students st on upper(trim(st.reg_no)) = b.reg_no
   order by rank asc, b.time_taken_sec asc;
 $$;
 
-grant execute on function public.paper_leaderboard(bigint) to authenticated;
+grant execute on function public.paper_leaderboard(bigint) to anon, authenticated;
 
--- 6. SERVER CLOCK RPC (sync waiting lobby unlock time for all users)
+-- 6. SERVER CLOCK RPC (sync scheduled Waiting Lobby countdown across all PCs)
 create or replace function public.get_server_time()
 returns timestamptz
 language sql

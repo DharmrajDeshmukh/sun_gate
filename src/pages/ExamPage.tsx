@@ -18,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { isSharedMode } from '../lib/supabaseClient';
 import { formatClock } from '../lib/format';
 import type { AttemptPayload, ExamQuestionItem, PaperSummary, QuestionStatus, SubmissionReason, ViolationLog } from '../types';
@@ -44,6 +45,7 @@ function sanitizeNatInput(raw: string): string {
 export const ExamPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user, requireStudent } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -62,8 +64,12 @@ export const ExamPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [fiveMinAlerted, setFiveMinAlerted] = useState(false);
   const [candidateName, setCandidateName] = useState(() =>
-    localStorage.getItem('sun_gate_candidate_name') || 'Candidate',
+    user?.displayName || localStorage.getItem('sun_gate_candidate_name') || 'Candidate',
   );
+
+  useEffect(() => {
+    if (user?.displayName) setCandidateName(user.displayName);
+  }, [user?.displayName]);
   const [violationCount, setViolationCount] = useState(0);
   const [violationLogs, setViolationLogs] = useState<ViolationLog[]>([]);
   const [warningModal, setWarningModal] = useState<{ open: boolean; count: number; reason: string }>({
@@ -125,6 +131,13 @@ export const ExamPage: React.FC = () => {
             matched.scheduledStartAt &&
             Date.now() + offset < Date.parse(matched.scheduledStartAt)
           ) {
+            if (!cancelled) {
+              setLobbyPaper(matched);
+              setLoading(false);
+            }
+            return;
+          }
+          if (!user && isSharedMode) {
             if (!cancelled) {
               setLobbyPaper(matched);
               setLoading(false);
@@ -699,18 +712,20 @@ export const ExamPage: React.FC = () => {
         <WaitingLobbyCard
           paper={lobbyPaper}
           serverOffsetMs={serverOffsetMs}
-          onUnlockedStart={async () => {
-            try {
-              const started = await api.startAttempt({
-                paperId: lobbyPaper.id,
-                shuffleQuestions: true,
-                shuffleOptions: false,
-                strictMode: lobbyPaper.strictMode,
-              });
-              navigate(`/exam/${started.attemptId}`, { replace: true });
-            } catch (err: any) {
-              alert(err.message || 'Exam could not start yet.');
-            }
+          onUnlockedStart={() => {
+            requireStudent(async () => {
+              try {
+                const started = await api.startAttempt({
+                  paperId: lobbyPaper.id,
+                  shuffleQuestions: true,
+                  shuffleOptions: false,
+                  strictMode: lobbyPaper.strictMode,
+                });
+                navigate(`/exam/${started.attemptId}`, { replace: true });
+              } catch (err: any) {
+                alert(err.message || 'Exam could not start yet.');
+              }
+            });
           }}
         />
       </div>

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Trophy } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
+import { normalizeRegNo } from '../lib/studentStorage';
 import { formatDurationShort, formatScore } from '../lib/format';
 import type { LeaderboardEntry } from '../types';
 
@@ -10,6 +12,9 @@ interface LeaderboardPanelProps {
 }
 
 export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, examId }) => {
+  const { user } = useAuth();
+  const currentRegNo = user ? normalizeRegNo(user.regNo) : '';
+
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -61,7 +66,7 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, exa
       <div className="px-5 py-3.5 bg-gradient-to-r from-[#1e3a5f] to-[#2a6bb5] text-white flex items-center justify-between">
         <div className="flex items-center gap-2 font-bold text-sm">
           <Trophy className="w-4 h-4 text-amber-300" />
-          <span>Sunday Rank List {examId ? `— ${examId}` : ''}</span>
+          <span>Shared Rank Leaderboard {examId ? `— ${examId}` : ''}</span>
         </div>
         <span className="text-xs text-sky-100">{entries.length} ranked</span>
       </div>
@@ -70,16 +75,19 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, exa
         <table className="w-full text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500 border-b border-slate-200">
             <tr>
-              <th className="text-center px-4 py-3 w-16">Rank</th>
-              <th className="text-left px-4 py-3">Candidate</th>
-              <th className="text-center px-3 py-3">Score</th>
-              <th className="text-center px-3 py-3">Accuracy</th>
+              <th className="text-center px-3 py-3 w-16">Rank</th>
+              <th className="text-left px-3 py-3">Name</th>
+              <th className="text-left px-3 py-3">Reg No</th>
+              <th className="text-center px-3 py-3">Marks</th>
+              <th className="text-center px-3 py-3">Score %</th>
+              <th className="text-center px-3 py-3">Accuracy %</th>
               <th className="text-center px-3 py-3">Time Taken</th>
-              <th className="text-right px-4 py-3">Submitted</th>
+              <th className="text-right px-4 py-3">Submitted At</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
             {entries.map((row, idx) => {
+              const isMe = Boolean(currentRegNo && normalizeRegNo(row.studentRegNo) === currentRegNo);
               const medal =
                 row.rank === 1
                   ? 'bg-amber-400 text-slate-900'
@@ -90,33 +98,44 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, exa
                       : 'bg-slate-100 text-slate-700';
 
               return (
-                <tr key={idx} className="hover:bg-slate-50/70">
-                  <td className="px-4 py-3 text-center">
+                <tr
+                  key={`${row.studentRegNo}_${idx}`}
+                  className={isMe ? 'bg-sky-50/90 ring-1 ring-inset ring-sky-200' : 'hover:bg-slate-50/70'}
+                >
+                  <td className="px-3 py-3 text-center">
                     <span className={`inline-flex items-center justify-center w-7 h-7 rounded-full font-extrabold text-xs ${medal}`}>
                       {row.rank}
                     </span>
                   </td>
-                  <td className="px-4 py-3">
-                    <div className="flex items-center gap-2.5">
+                  <td className="px-3 py-3 whitespace-nowrap">
+                    <div className="flex items-center gap-2">
                       <span
                         className="w-7 h-7 rounded-full text-white text-xs font-bold flex items-center justify-center shrink-0"
                         style={{ backgroundColor: row.avatarColor || '#2a6bb5' }}
                       >
-                        {row.displayName.slice(0, 1).toUpperCase()}
+                        {row.studentName.slice(0, 1).toUpperCase()}
                       </span>
-                      <span className="font-semibold text-slate-900">{row.displayName}</span>
+                      <span className="font-semibold text-slate-900">{row.studentName}</span>
+                      {isMe && (
+                        <span className="px-1.5 py-0.5 rounded bg-[#1e3a5f] text-white text-[10px] font-bold">
+                          You
+                        </span>
+                      )}
                     </div>
                   </td>
-                  <td className="px-3 py-3 text-center font-bold text-[#1e3a5f]">
+                  <td className="px-3 py-3 font-mono text-xs text-slate-700 whitespace-nowrap">
+                    {row.studentRegNo || '—'}
+                  </td>
+                  <td className="px-3 py-3 text-center font-bold text-[#1e3a5f] whitespace-nowrap">
                     {formatScore(row.totalScore, 2)} / {formatScore(row.maxScore, 2)}
-                    <div className="text-[11px] font-medium text-slate-500">
-                      {formatScore(row.scorePercent, 1)}%
-                    </div>
                   </td>
-                  <td className="px-3 py-3 text-center font-semibold text-emerald-700">
+                  <td className="px-3 py-3 text-center font-bold text-slate-800 whitespace-nowrap">
+                    {formatScore(row.scorePercent, 1)}%
+                  </td>
+                  <td className="px-3 py-3 text-center font-semibold text-emerald-700 whitespace-nowrap">
                     {formatScore(row.accuracy, 1)}%
                   </td>
-                  <td className="px-3 py-3 text-center text-slate-600">
+                  <td className="px-3 py-3 text-center text-slate-600 whitespace-nowrap">
                     {formatDurationShort(row.timeTakenSec)}
                   </td>
                   <td className="px-4 py-3 text-right text-xs text-slate-500 whitespace-nowrap">

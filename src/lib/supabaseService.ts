@@ -1,4 +1,5 @@
 import { supabase } from './supabaseClient';
+import { getStoredStudent, normalizeRegNo } from './studentStorage';
 import {
   buildAttemptOrderClient,
   detectDuplicatesClient,
@@ -21,20 +22,14 @@ import type {
   QuestionType,
   ReviewPayload,
   SubmissionReason,
+  UserProfile,
   ValidationReport,
   ViolationLog,
 } from '../types';
 
 function requireClient() {
-  if (!supabase) throw new Error('Supabase is not configured. Check your .env file.');
+  if (!supabase) throw new Error('Supabase is not configured. Check your environment variables.');
   return supabase;
-}
-
-async function getCurrentUserId(): Promise<string> {
-  const sb = requireClient();
-  const { data, error } = await sb.auth.getUser();
-  if (error || !data.user) throw new Error('Please sign in first.');
-  return data.user.id;
 }
 
 function hydrateSbQuestion(r: any): ParsedQuestionPreview {
@@ -59,6 +54,20 @@ function hydrateSbQuestion(r: any): ParsedQuestionPreview {
 }
 
 export const supabaseService = {
+  async upsertStudent(student: UserProfile): Promise<void> {
+    const sb = requireClient();
+    const regNo = normalizeRegNo(student.regNo);
+    const { error } = await sb.from('students').upsert(
+      {
+        reg_no: regNo,
+        display_name: student.displayName.trim(),
+        avatar_color: student.avatarColor || '#2a6bb5',
+      },
+      { onConflict: 'reg_no' },
+    );
+    if (error) throw new Error(error.message);
+  },
+
   async getServerTime(): Promise<{ now: string; ms: number }> {
     const sb = requireClient();
     const { data, error } = await sb.rpc('get_server_time');
@@ -72,13 +81,13 @@ export const supabaseService = {
   async getMembers(): Promise<MemberProfile[]> {
     const sb = requireClient();
     const { data, error } = await sb
-      .from('profiles')
-      .select('id, display_name, avatar_color, created_at')
+      .from('students')
+      .select('reg_no, display_name, avatar_color, created_at')
       .order('created_at', { ascending: true });
     if (error) throw new Error(error.message);
     return (data || []).map((r: any) => ({
-      id: r.id,
-      displayName: r.display_name || 'Member',
+      regNo: normalizeRegNo(r.reg_no),
+      displayName: r.display_name || 'Student',
       avatarColor: r.avatar_color || '#2a6bb5',
       createdAt: r.created_at,
     }));
@@ -86,18 +95,21 @@ export const supabaseService = {
 
   async getPapers(): Promise<PaperSummary[]> {
     const sb = requireClient();
-    const userId = await getCurrentUserId();
+    const current = getStoredStudent();
+    const currentRegNo = current ? normalizeRegNo(current.regNo) : '';
 
     const [papersRes, attemptsRes, qTypesRes] = await Promise.all([
       sb
         .from('papers')
-        .select('*, profiles:created_by(display_name)')
+        .select('*')
         .order('sunday_date', { ascending: true })
         .order('id', { ascending: true }),
-      sb
-        .from('attempts')
-        .select('id, paper_id, status, score_percent, total_score, submitted_at')
-        .eq('user_id', userId),
+      currentRegNo
+        ? sb
+            .from('attempts')
+            .select('id, paper_id, status, score_percent, total_score, submitted_at, student_reg_no')
+            .eq('student_reg_no', currentRegNo)
+        : Promise.resolve({ data: [], error: null }),
       sb.from('questions').select('paper_id, type'),
     ]);
 
@@ -127,6 +139,7 @@ export const supabaseService = {
         (acc, cur) => (!acc || (cur.score_percent ?? -999) > (acc.score_percent ?? -999) ? cur : acc),
         null,
       );
+      const creatorReg = p.created_by_reg_no ? normalizeRegNo(p.created_by_reg_no) : null;
 
       return {
         id: Number(p.id),
@@ -144,9 +157,10 @@ export const supabaseService = {
         scheduledStartAt: p.scheduled_start_at || null,
         isTimed: p.is_timed === undefined ? true : Boolean(p.is_timed),
         strictMode: Boolean(p.strict_mode),
-        createdBy: p.created_by,
-        createdByName: p.profiles?.display_name || 'Member',
-        canEdit: p.created_by === userId,
+        createdBy: creatorReg,
+        createdByRegNo: creatorReg,
+        createdByName: p.created_by_name || 'Member',
+        canEdit: Boolean(currentRegNo && creatorReg && currentRegNo === creatorReg),
         createdAt: p.created_at,
         status: completed.length > 0 ? 'Completed' : 'Pending',
         totalAttempts: list.length,
@@ -196,7 +210,11 @@ export const supabaseService = {
 
   async importPaper(rawText: string, options: PaperScheduleOptions = {}) {
     const sb = requireClient();
-    const userId = await getCurrentUserId();
+    const current = getStoredStudent();
+    if (!current) throw new Error('Please enter your Name and Registration No before publishing a paper.');
+
+    await this.upsertStudent(current);
+
     const parsed = parseSunGatePaperClient(rawText);
     if (!parsed.ok || !parsed.metadata) {
       throw new Error('Paper failed validation checks. Fix all errors before publishing.');
@@ -226,7 +244,8 @@ export const supabaseService = {
         is_timed: isTimed,
         strict_mode: strictMode,
         raw_content: rawText,
-        created_by: userId,
+        created_by_reg_no: normalizeRegNo(options.createdByRegNo || current.regNo),
+        created_by_name: (options.createdByName || current.displayName).trim(),
       })
       .select()
       .single();
@@ -312,7 +331,9 @@ export const supabaseService = {
     const { data, error } = await sb.rpc('paper_leaderboard', { p_paper_id: paperId });
     if (error) throw new Error(error.message);
     return (data || []).map((r: any) => ({
-      displayName: r.display_name || 'Candidate',
+      rank: Number(r.rank ?? 1),
+      studentName: r.student_name || r.display_name || 'Student',
+      studentRegNo: normalizeRegNo(r.student_reg_no || ''),
       avatarColor: r.avatar_color || '#2a6bb5',
       totalScore: Number(r.total_score ?? 0),
       maxScore: Number(r.max_score ?? 0),
@@ -320,7 +341,6 @@ export const supabaseService = {
       accuracy: Number(r.accuracy ?? 0),
       timeTakenSec: Number(r.time_taken_sec ?? 0),
       submittedAt: r.submitted_at,
-      rank: Number(r.rank ?? 1),
     }));
   },
 
@@ -332,7 +352,10 @@ export const supabaseService = {
     strictMode?: boolean;
   }) {
     const sb = requireClient();
-    const userId = await getCurrentUserId();
+    const current = getStoredStudent();
+    if (!current) throw new Error('Please enter your Name and Registration No before starting an exam.');
+
+    await this.upsertStudent(current);
 
     const { data: paper, error: pErr } = await sb.from('papers').select('*').eq('id', params.paperId).single();
     if (pErr || !paper) throw new Error(pErr?.message || 'Paper not found.');
@@ -373,7 +396,8 @@ export const supabaseService = {
     const { data: attempt, error: aErr } = await sb
       .from('attempts')
       .insert({
-        user_id: userId,
+        student_reg_no: normalizeRegNo(current.regNo),
+        student_name: current.displayName.trim(),
         paper_id: paper.id,
         status: 'in_progress',
         shuffle_seed: ordering.seed,
@@ -404,8 +428,17 @@ export const supabaseService = {
 
   async getAttempt(attemptId: number): Promise<AttemptPayload> {
     const sb = requireClient();
+    const current = getStoredStudent();
     const { data: attempt, error: aErr } = await sb.from('attempts').select('*').eq('id', attemptId).single();
     if (aErr || !attempt) throw new Error(aErr?.message || 'Attempt not found.');
+
+    if (
+      current &&
+      attempt.student_reg_no &&
+      normalizeRegNo(attempt.student_reg_no) !== normalizeRegNo(current.regNo)
+    ) {
+      throw new Error('This attempt belongs to a different Registration No.');
+    }
 
     const [{ data: paper }, { data: qRows }] = await Promise.all([
       sb.from('papers').select('*').eq('id', attempt.paper_id).single(),
@@ -559,8 +592,22 @@ export const supabaseService = {
 
   async getReview(attemptId: number): Promise<ReviewPayload> {
     const sb = requireClient();
-    const { data: attempt, error: aErr } = await sb.from('attempts').select('*').eq('id', attemptId).single();
-    if (aErr || !attempt) throw new Error(aErr?.message || 'Attempt not found.');
+    const current = getStoredStudent();
+    if (!current) {
+      throw new Error('Please enter your Name and Registration No to view your attempt review.');
+    }
+
+    const { data: attempt, error: aErr } = await sb
+      .from('attempts')
+      .select('*')
+      .eq('id', attemptId)
+      .eq('student_reg_no', normalizeRegNo(current.regNo))
+      .maybeSingle();
+
+    if (aErr) throw new Error(aErr.message);
+    if (!attempt) {
+      throw new Error('Attempt not found for your Registration No.');
+    }
 
     const [{ data: paper }, { data: qRows }] = await Promise.all([
       sb.from('papers').select('*').eq('id', attempt.paper_id).single(),
@@ -649,18 +696,60 @@ export const supabaseService = {
 
   async deleteAttempt(attemptId: number) {
     const sb = requireClient();
-    const { error } = await sb.from('attempts').delete().eq('id', attemptId);
+    const current = getStoredStudent();
+    if (!current) throw new Error('Student identity required.');
+    const { error } = await sb
+      .from('attempts')
+      .delete()
+      .eq('id', attemptId)
+      .eq('student_reg_no', normalizeRegNo(current.regNo));
     if (error) throw new Error(error.message);
     return { deleted: true };
   },
 
   async getAnalytics(): Promise<AnalyticsPayload> {
     const sb = requireClient();
-    const userId = await getCurrentUserId();
+    const current = getStoredStudent();
+
+    // If no student identified yet on this PC, return empty personal analytics cleanly
+    if (!current) {
+      return {
+        kpis: {
+          totalTests: 0,
+          avgScorePercent: 0,
+          bestScorePercent: 0,
+          bestScoreRaw: 0,
+          bestScoreMax: 0,
+          bestExamId: null,
+          overallAccuracyPercent: 0,
+          avgTimePerQuestion: 0,
+          totalNegativeMarksLost: 0,
+          totalCorrect: 0,
+          totalWrong: 0,
+          totalUnattempted: 0,
+        },
+        growthSeries: [],
+        topics: [],
+        byType: ['MCQ', 'MSQ', 'NAT'].map((t) => ({
+          type: t as QuestionType,
+          total: 0,
+          attempted: 0,
+          correct: 0,
+          wrong: 0,
+          marksEarned: 0,
+          marksPossible: 0,
+          accuracyPercent: 0,
+          avgTime: 0,
+        })),
+        speedAccuracyPoints: [],
+        history: [],
+      };
+    }
+
     const { data: attempts, error } = await sb
       .from('attempts')
       .select('*, papers:paper_id(exam_id, sunday_date, target_exam, syllabus, total_questions)')
-      .eq('user_id', userId)
+      .eq('student_reg_no', normalizeRegNo(current.regNo))
       .eq('status', 'completed')
       .order('submitted_at', { ascending: true });
     if (error) throw new Error(error.message);

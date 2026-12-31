@@ -31,6 +31,7 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatDate, formatDurationShort, formatScore } from '../lib/format';
 import type { AnalyticsPayload, PaperSummary } from '../types';
 import { AppShell } from '../components/AppShell';
@@ -38,6 +39,7 @@ import { StartAttemptModal } from '../components/StartAttemptModal';
 
 export const AnalyticsPage: React.FC = () => {
   const navigate = useNavigate();
+  const { user, requireStudent } = useAuth();
   const [data, setData] = useState<AnalyticsPayload | null>(null);
   const [papers, setPapers] = useState<PaperSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -67,7 +69,11 @@ export const AnalyticsPage: React.FC = () => {
       api.getPapers().then(setPapers).catch(() => {});
     });
     return unsub;
-  }, []);
+  }, [user?.regNo]);
+
+  const requestStartPaper = (p: PaperSummary) => {
+    requireStudent(() => setLaunchPaper(p));
+  };
 
   const filteredHistory = useMemo(() => {
     if (!data) return [];
@@ -140,7 +146,7 @@ export const AnalyticsPage: React.FC = () => {
             {nextPendingPaper && (
               <button
                 type="button"
-                onClick={() => setLaunchPaper(nextPendingPaper)}
+                onClick={() => requestStartPaper(nextPendingPaper)}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-sm shadow transition"
               >
                 <Play className="w-4 h-4 fill-current" />
@@ -233,7 +239,7 @@ export const AnalyticsPage: React.FC = () => {
                 {nextPendingPaper && (
                   <button
                     type="button"
-                    onClick={() => setLaunchPaper(nextPendingPaper)}
+                    onClick={() => requestStartPaper(nextPendingPaper)}
                     className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white font-semibold text-sm shadow"
                   >
                     <Play className="w-4 h-4 fill-current" />
@@ -537,7 +543,7 @@ export const AnalyticsPage: React.FC = () => {
                                 {paperObj && (
                                   <button
                                     type="button"
-                                    onClick={() => setLaunchPaper(paperObj)}
+                                    onClick={() => requestStartPaper(paperObj)}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold border border-amber-200"
                                     title="Re-attempt with fresh shuffle seed"
                                   >

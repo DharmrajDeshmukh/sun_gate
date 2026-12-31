@@ -22,7 +22,7 @@ import { PaperPromptModal } from '../components/PaperPromptModal';
 
 export const ImportPage: React.FC = () => {
   const navigate = useNavigate();
-  const { user, isSharedMode } = useAuth();
+  const { isSharedMode, requireStudent } = useAuth();
   const [rawText, setRawText] = useState('');
   const [report, setReport] = useState<ValidationReport | null>(null);
   const [validating, setValidating] = useState(false);
@@ -82,7 +82,7 @@ export const ImportPage: React.FC = () => {
     }
   };
 
-  const handleSave = async (launchImmediately = false) => {
+  const handleSave = (launchImmediately = false) => {
     if (!report?.ok) return;
 
     let scheduledStartAt: string | null = null;
@@ -103,35 +103,38 @@ export const ImportPage: React.FC = () => {
       ? Math.round(Number(durationOverride))
       : report.metadata?.durationMinutes || 60;
 
-    setSaving(true);
-    setError(null);
-    try {
-      const saved = await api.importPaper(rawText, {
-        title: report.metadata?.examId,
-        durationMinutes,
-        isScheduled,
-        scheduledStartAt,
-        isTimed,
-        strictMode,
-        createdByName: user?.displayName || 'Local User',
-      });
-
-      const isLockedNow = isScheduled && scheduledStartAt && Date.parse(scheduledStartAt) > Date.now();
-      if (launchImmediately && !isLockedNow) {
-        const started = await api.startAttempt({
-          paperId: saved.paperId,
-          shuffleQuestions: true,
-          shuffleOptions: false,
+    requireStudent(async (student) => {
+      setSaving(true);
+      setError(null);
+      try {
+        const saved = await api.importPaper(rawText, {
+          title: report.metadata?.examId,
+          durationMinutes,
+          isScheduled,
+          scheduledStartAt,
+          isTimed,
           strictMode,
+          createdByRegNo: student.regNo,
+          createdByName: student.displayName,
         });
-        navigate(`/exam/${started.attemptId}`);
-      } else {
-        navigate('/library');
+
+        const isLockedNow = isScheduled && scheduledStartAt && Date.parse(scheduledStartAt) > Date.now();
+        if (launchImmediately && !isLockedNow) {
+          const started = await api.startAttempt({
+            paperId: saved.paperId,
+            shuffleQuestions: true,
+            shuffleOptions: false,
+            strictMode,
+          });
+          navigate(`/exam/${started.attemptId}`);
+        } else {
+          navigate('/library');
+        }
+      } catch (err: any) {
+        setError(err.message || 'Failed to save paper.');
+        setSaving(false);
       }
-    } catch (err: any) {
-      setError(err.message || 'Failed to save paper.');
-      setSaving(false);
-    }
+    });
   };
 
   return (

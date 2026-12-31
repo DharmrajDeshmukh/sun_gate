@@ -12,6 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { useAuth } from '../lib/auth';
 import { formatDate, formatDurationShort, formatScore, formatSignedMarks } from '../lib/format';
 import type { PaperSummary, ReviewPayload } from '../types';
 import { AppShell } from '../components/AppShell';
@@ -24,6 +25,7 @@ type FilterTab = 'all' | 'wrong' | 'unattempted' | 'slowest' | 'msq_nat';
 export const ReviewPage: React.FC = () => {
   const { attemptId } = useParams<{ attemptId: string }>();
   const navigate = useNavigate();
+  const { user, requireStudent } = useAuth();
 
   const [data, setData] = useState<ReviewPayload | null>(null);
   const [paperObj, setPaperObj] = useState<PaperSummary | null>(null);
@@ -57,7 +59,7 @@ export const ReviewPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [attemptId]);
+  }, [attemptId, user?.regNo]);
 
   const filteredItems = useMemo(() => {
     if (!data) return [];
@@ -131,7 +133,7 @@ export const ReviewPage: React.FC = () => {
             {paperObj && (
               <button
                 type="button"
-                onClick={() => setShowReattemptModal(true)}
+                onClick={() => requireStudent(() => setShowReattemptModal(true))}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-sm shadow-sm"
               >
                 <RotateCcw className="w-4 h-4" />
