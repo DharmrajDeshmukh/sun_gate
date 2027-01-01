@@ -82,7 +82,7 @@ export const ReviewPage: React.FC = () => {
     return list;
   }, [data, filter]);
 
-  const handleReattempt = async (opts: { shuffleQuestions: boolean; shuffleOptions: boolean; strictMode: boolean }) => {
+  const handleReattempt = async (opts: { shuffleQuestions: boolean; shuffleOptions: boolean; strictMode: boolean; isTimed: boolean }) => {
     if (!paperObj) return;
     setLaunching(true);
     try {
@@ -91,6 +91,7 @@ export const ReviewPage: React.FC = () => {
         shuffleQuestions: opts.shuffleQuestions,
         shuffleOptions: opts.shuffleOptions,
         strictMode: opts.strictMode,
+        isTimed: opts.isTimed,
       });
       navigate(`/exam/${started.attemptId}`);
     } catch (err: any) {

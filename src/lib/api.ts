@@ -103,6 +103,7 @@ export const api = {
     shuffleQuestions?: boolean;
     seed?: number | null;
     strictMode?: boolean;
+    isTimed?: boolean;
   }) =>
     isSharedMode
       ? supabaseService.startAttempt(params)

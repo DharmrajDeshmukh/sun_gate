@@ -5,7 +5,7 @@ import type { PaperSummary } from '../types';
 interface StartAttemptModalProps {
   paper: PaperSummary | null;
   onClose: () => void;
-  onConfirm: (opts: { shuffleQuestions: boolean; shuffleOptions: boolean; strictMode: boolean }) => void;
+  onConfirm: (opts: { shuffleQuestions: boolean; shuffleOptions: boolean; strictMode: boolean; isTimed: boolean }) => void;
   loading?: boolean;
 }
 
@@ -18,10 +18,12 @@ export const StartAttemptModal: React.FC<StartAttemptModalProps> = ({
   const [shuffleQuestions, setShuffleQuestions] = useState(true);
   const [shuffleOptions, setShuffleOptions] = useState(false);
   const [strictMode, setStrictMode] = useState(false);
+  const [isTimed, setIsTimed] = useState(true);
 
   useEffect(() => {
     if (paper) {
       setStrictMode(paper.strictMode);
+      setIsTimed(true);
     }
   }, [paper]);
 
@@ -97,6 +99,26 @@ export const StartAttemptModal: React.FC<StartAttemptModalProps> = ({
               </div>
             </label>
 
+            <label className="flex items-start gap-3 p-3 rounded-lg border border-blue-200 bg-blue-50/40 hover:bg-blue-50/70 cursor-pointer transition">
+              <input
+                type="checkbox"
+                checked={isTimed}
+                onChange={(e) => setIsTimed(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-[#1e3a5f] shrink-0"
+              />
+              <div>
+                <div className="text-sm font-medium text-slate-900 flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  Countdown Timer (Decreasing)
+                </div>
+                <div className="text-xs text-slate-500 leading-relaxed mt-0.5 tabular-nums">
+                  {isTimed
+                    ? `Counts down from ${paper.durationMinutes} min to 00:00:00 and auto-submits when time runs out.`
+                    : 'Untimed stopwatch mode (counts up gently, no auto-submit).'}
+                </div>
+              </div>
+            </label>
+
             <label className="flex items-start gap-3 p-3 rounded-lg border border-amber-200 bg-amber-50/50 hover:bg-amber-50 cursor-pointer transition">
               <input
                 type="checkbox"
@@ -128,7 +150,7 @@ export const StartAttemptModal: React.FC<StartAttemptModalProps> = ({
           <button
             type="button"
             disabled={loading}
-            onClick={() => onConfirm({ shuffleQuestions, shuffleOptions, strictMode })}
+            onClick={() => onConfirm({ shuffleQuestions, shuffleOptions, strictMode, isTimed })}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-[#1e3a5f] hover:bg-[#162d4b] text-white transition disabled:opacity-60"
           >
             <Play className="w-3.5 h-3.5 fill-current" />

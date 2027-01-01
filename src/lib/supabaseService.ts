@@ -375,7 +375,7 @@ export const supabaseService = {
               sections: Array.isArray(p.sections_json) ? p.sections_json : [],
               isScheduled: Boolean(p.is_scheduled),
               scheduledStartAt: p.scheduled_start_at || null,
-              isTimed: p.is_timed === undefined ? true : Boolean(p.is_timed),
+              isTimed: p.is_timed == null ? true : Boolean(p.is_timed),
               strictMode: Boolean(p.strict_mode),
               createdByRegNo: p.created_by_reg_no ? normalizeRegNo(p.created_by_reg_no) : null,
               createdByName: p.created_by_name || 'Member',
@@ -412,7 +412,7 @@ export const supabaseService = {
                 currentQuestionIndex: a.current_question_index || 0,
                 remainingSeconds: a.remaining_seconds || 0,
                 elapsedSeconds: a.time_taken_sec || 0,
-                isTimed: a.is_timed === undefined ? true : Boolean(a.is_timed),
+                isTimed: a.is_timed == null ? true : Boolean(a.is_timed),
                 strictMode: Boolean(a.strict_mode),
                 startedAt: a.started_at,
                 submittedAt: a.submitted_at,
@@ -744,6 +744,7 @@ export const supabaseService = {
     shuffleQuestions?: boolean;
     seed?: number | null;
     strictMode?: boolean;
+    isTimed?: boolean;
   }) {
     const current = getStoredStudent();
     if (!current) throw new Error('Please enter your Name and Registration No before starting an exam.');
@@ -784,7 +785,7 @@ export const supabaseService = {
       shuffleQuestions: params.shuffleQuestions !== false,
     });
 
-    const isTimed = paper.isTimed;
+    const isTimed = params.isTimed !== undefined ? Boolean(params.isTimed) : (paper.isTimed == null ? true : Boolean(paper.isTimed));
     const strictMode = params.strictMode !== undefined ? Boolean(params.strictMode) : Boolean(paper.strictMode);
     const initResponses: Record<string, { status: QuestionStatus; response: string; timeSpent: number }> = {};
     ordering.entries.forEach((e, idx) => {

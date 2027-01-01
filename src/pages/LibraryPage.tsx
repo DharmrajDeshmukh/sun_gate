@@ -76,6 +76,7 @@ export const LibraryPage: React.FC = () => {
     shuffleQuestions: boolean;
     shuffleOptions: boolean;
     strictMode: boolean;
+    isTimed: boolean;
   }) => {
     if (!launchPaper) return;
     setLaunching(true);
@@ -85,6 +86,7 @@ export const LibraryPage: React.FC = () => {
         shuffleQuestions: opts.shuffleQuestions,
         shuffleOptions: opts.shuffleOptions,
         strictMode: opts.strictMode,
+        isTimed: opts.isTimed,
       });
       navigate(`/exam/${started.attemptId}`);
     } catch (err: any) {

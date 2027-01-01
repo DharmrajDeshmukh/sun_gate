@@ -74,7 +74,7 @@ begin
   ) then
     alter table public.papers add column created_by_name text not null default 'Member';
   end if;
-  if (!exists (
+  if not exists (
     select 1 from information_schema.columns
     where table_schema = 'public' and table_name = 'papers' and column_name = 'client_id'
   ) then

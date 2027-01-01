@@ -144,7 +144,7 @@ app.get('/api/papers/:idOrExamId', (req, res) => {
     sections: JSON.parse(paper.sections_json || '[]'),
     isScheduled: Boolean(paper.is_scheduled),
     scheduledStartAt: paper.scheduled_start_at || null,
-    isTimed: paper.is_timed === undefined ? true : Boolean(paper.is_timed),
+    isTimed: paper.is_timed == null ? true : Boolean(paper.is_timed),
     strictMode: Boolean(paper.strict_mode),
     createdByName: paper.created_by_name || 'Local User',
     rawText: paper.raw_text,
@@ -379,7 +379,10 @@ app.post('/api/attempts/start', (req, res) => {
     shuffleQuestions: Boolean(shuffleQuestions),
   });
 
-  const isTimed = paper.is_timed === undefined ? 1 : (paper.is_timed ? 1 : 0);
+  const isTimed =
+    req.body?.isTimed !== undefined
+      ? (req.body.isTimed ? 1 : 0)
+      : (paper.is_timed == null ? 1 : (paper.is_timed ? 1 : 0));
   const effectiveStrict = strictMode !== undefined ? (strictMode ? 1 : 0) : (paper.strict_mode ? 1 : 0);
   const remainingSeconds = isTimed ? Math.max(60, Math.round(paper.duration_minutes * 60)) : 0;
 
