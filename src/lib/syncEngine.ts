@@ -25,6 +25,8 @@ const BACKOFF_MS = [5_000, 15_000, 30_000, 60_000];
 export const REQUEST_TIMEOUT_MS = 9_000;
 
 let isSyncing = false;
+let resyncRequested = false;
+let resyncForce = false;
 let initialized = false;
 let retryTimer: number | null = null;
 
@@ -196,10 +198,14 @@ async function pushQueueItem(item: SyncQueueItem): Promise<void> {
         normalized_text: q.normalizedText || '',
         content_hash: q.contentHash || '',
       }));
-      const qRes = await withTimeout(
-        supabase.from('questions').upsert(qRows, { onConflict: 'paper_id,orig_id' }),
-      );
-      if (qRes.error) throw qRes.error;
+      // Batch questions in chunks of 100 so large papers never hit request size limits
+      const CHUNK = 100;
+      for (let i = 0; i < qRows.length; i += CHUNK) {
+        const qRes = await withTimeout(
+          supabase.from('questions').upsert(qRows.slice(i, i + CHUNK), { onConflict: 'paper_id,orig_id' }),
+        );
+        if (qRes.error) throw qRes.error;
+      }
     }
 
     // Update local paper cache with canonical serverPaperId while preserving original localId
@@ -310,7 +316,12 @@ async function pushQueueItem(item: SyncQueueItem): Promise<void> {
 
 export async function runSync(force = false): Promise<void> {
   if (!isSharedMode || !supabase) return;
-  if (isSyncing) return;
+  if (isSyncing) {
+    // Never silently drop a forced sync (e.g., right after importing a paper)!
+    resyncRequested = true;
+    resyncForce = resyncForce || force;
+    return;
+  }
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     const { pendingCount, failedCount } = await refreshQueueCounts();
@@ -391,6 +402,12 @@ export async function runSync(force = false): Promise<void> {
     }
   } finally {
     isSyncing = false;
+    if (resyncRequested) {
+      const nextForce = resyncForce;
+      resyncRequested = false;
+      resyncForce = false;
+      await runSync(nextForce);
+    }
   }
 }
 

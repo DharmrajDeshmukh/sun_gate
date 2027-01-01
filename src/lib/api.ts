@@ -66,10 +66,15 @@ export const api = {
           totalMarks: number;
           warnings: any[];
           duplicates: any[];
+          syncStatus?: 'synced' | 'pending' | 'error';
+          syncError?: string | null;
         }>('/api/papers/import', {
           method: 'POST',
           body: JSON.stringify({ rawText, ...options }),
         }),
+
+  retrySync: () =>
+    isSharedMode ? supabaseService.retrySync() : Promise.resolve(),
 
   updatePaper: (id: number, updates: PaperScheduleOptions & { sundayDate?: string; syllabus?: string }) =>
     isSharedMode

@@ -40,6 +40,7 @@ create policy "Students updatable by all"
 -- 2. PAPERS (shared across all students)
 create table if not exists public.papers (
   id bigint generated always as identity primary key,
+  client_id text,
   exam_id text not null unique,
   title text not null default '',
   sunday_date text not null,
@@ -185,6 +186,7 @@ create policy "Questions deletable by all"
 -- 4. ATTEMPTS (scoped by student_reg_no in app UI; summary ranked via RPC)
 create table if not exists public.attempts (
   id bigint generated always as identity primary key,
+  client_id text,
   student_reg_no text not null,
   student_name text not null,
   paper_id bigint not null references public.papers(id) on delete cascade,
@@ -354,6 +356,7 @@ $$;
 grant execute on function public.get_server_time() to anon, authenticated;
 
 -- 7. ENABLE REALTIME FOR PAPERS (idempotent)
+alter table public.papers replica identity full;
 do $$
 begin
   if not exists (

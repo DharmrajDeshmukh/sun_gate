@@ -30,10 +30,10 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2,ttf,json}'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallback: '/index.html',
-        navigateFallbackDenylist: [/^\/api\//, /supabase\.co/],
+        navigateFallbackDenylist: [/^\/api\//, /supabase\.(co|in)/],
         runtimeCaching: [
           {
-            urlPattern: /^https:\/\/.*\.supabase\.co\/.*/i,
+            urlPattern: /^https:\/\/.*\.supabase\.(co|in)\/.*/i,
             handler: 'NetworkOnly',
           },
         ],

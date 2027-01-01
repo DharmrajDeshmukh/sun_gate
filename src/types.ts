@@ -73,7 +73,8 @@ export interface PaperSummary {
   createdByRegNo?: string | null;
   createdByName: string;
   canEdit?: boolean;
-  syncStatus?: 'synced' | 'pending';
+  syncStatus?: 'synced' | 'pending' | 'error';
+  syncError?: string | null;
   createdAt: string;
   status: 'Pending' | 'Completed';
   totalAttempts: number;

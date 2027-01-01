@@ -118,6 +118,13 @@ export const ImportPage: React.FC = () => {
         });
 
         const isLockedNow = isScheduled && scheduledStartAt && Date.parse(scheduledStartAt) > Date.now();
+        if (saved.syncStatus === 'error') {
+          setError(
+            `Saved locally only — failed to publish to Supabase for other users: ${saved.syncError || 'Unknown sync error'}. Open Library and click Retry.`,
+          );
+          setSaving(false);
+          return;
+        }
         if (launchImmediately && !isLockedNow) {
           const started = await api.startAttempt({
             paperId: saved.paperId,

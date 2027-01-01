@@ -387,6 +387,14 @@ export const supabaseService = {
             });
           }
 
+          // Remove synced local papers that were deleted on Supabase so all users stay in sync
+          const serverExamIds = new Set(papersRes.data.map((p: any) => String(p.exam_id)));
+          for (const lp of existingLocalPapers) {
+            if (lp.syncStatus === 'synced' && !serverExamIds.has(lp.examId)) {
+              await offlineDb.deletePaper(lp.examId);
+            }
+          }
+
           // Merge server attempts cleanly (never overwrite unsynced local attempts!)
           if (currentRegNo && !attemptsRes.error && Array.isArray(attemptsRes.data)) {
             const localAttempts = await offlineDb.getAllAttempts();
@@ -441,11 +449,20 @@ export const supabaseService = {
       }
     }
 
-    const [cachedPapers, cachedAttempts, activeSnaps] = await Promise.all([
+    const [cachedPapers, cachedAttempts, activeSnaps, syncQueue] = await Promise.all([
       offlineDb.getAllPapers(),
       offlineDb.getAllAttempts(),
       offlineDb.getAllActiveExams(),
+      offlineDb.getSyncQueue(),
     ]);
+
+    const paperQueueByKey = new Map<string, { status: string; lastError: string | null }>();
+    for (const item of syncQueue) {
+      if (item.entityType === 'PAPER') {
+        if (item.payload?.examId) paperQueueByKey.set(String(item.payload.examId), { status: item.status, lastError: item.lastError });
+        if (item.payload?.clientId) paperQueueByKey.set(String(item.payload.clientId), { status: item.status, lastError: item.lastError });
+      }
+    }
 
     const sorted = [...cachedPapers].sort((a, b) => {
       const d = (a.sundayDate || '').localeCompare(b.sundayDate || '');
@@ -497,7 +514,15 @@ export const supabaseService = {
         createdByRegNo: p.createdByRegNo,
         createdByName: p.createdByName,
         canEdit: Boolean(currentRegNo && p.createdByRegNo && currentRegNo === p.createdByRegNo),
-        syncStatus: p.syncStatus,
+        syncStatus: (() => {
+          const qi = paperQueueByKey.get(p.examId) || paperQueueByKey.get(p.clientId);
+          if (qi?.status === 'failed' || (qi?.lastError && p.syncStatus !== 'synced')) return 'error' as const;
+          return p.syncStatus;
+        })(),
+        syncError: (() => {
+          const qi = paperQueueByKey.get(p.examId) || paperQueueByKey.get(p.clientId);
+          return p.syncStatus !== 'synced' ? (qi?.lastError || null) : null;
+        })(),
         createdAt: p.createdAt,
         status: completed.length > 0 ? 'Completed' : 'Pending',
         totalAttempts: completed.length + (activeSnap ? 1 : 0),
@@ -627,9 +652,24 @@ export const supabaseService = {
       current.displayName,
     );
 
-    // Try immediate push if online (never blocks/fails if offline)
+    // Try immediate push if online and report EXACT sync outcome (never fail silently!)
+    let syncStatus: 'synced' | 'pending' | 'error' = 'pending';
+    let syncError: string | null = null;
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       await runSync(true);
+      const queueAfter = await offlineDb.getSyncQueue();
+      const matchingQueueItem = queueAfter.find(
+        (q) => q.entityType === 'PAPER' && (q.payload?.clientId === clientId || q.payload?.examId === cachedPaper.examId),
+      );
+      if (matchingQueueItem) {
+        syncStatus = matchingQueueItem.status === 'failed' || matchingQueueItem.lastError ? 'error' : 'pending';
+        syncError = matchingQueueItem.lastError || null;
+      } else {
+        const refreshed = await offlineDb.getPaperByExamId(cachedPaper.examId);
+        syncStatus = refreshed?.syncStatus === 'synced' ? 'synced' : 'pending';
+      }
+    } else {
+      syncError = 'You are offline — saved locally and queued to sync automatically when back online.';
     }
 
     const updated = await offlineDb.getPaperByExamId(cachedPaper.examId);
@@ -640,7 +680,15 @@ export const supabaseService = {
       totalMarks: cachedPaper.totalMarks,
       warnings: parsed.warnings,
       duplicates: [],
+      syncStatus,
+      syncError,
     };
+  },
+
+  async retrySync(): Promise<void> {
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      await runSync(true);
+    }
   },
 
   async updatePaper(id: number, updates: PaperScheduleOptions & { sundayDate?: string; syllabus?: string }) {
@@ -681,6 +729,30 @@ export const supabaseService = {
     if (id > 0) {
       const { error } = await withTimeout(sb.from('papers').update(payload).eq('id', id));
       if (error) throw new Error(error.message);
+    } else if (cached) {
+      // Patch any pending/failed queued PAPER upload so schedule/settings edits aren't overwritten on retry
+      const queue = await offlineDb.getSyncQueue();
+      for (const item of queue) {
+        if (item.entityType === 'PAPER' && (item.payload?.clientId === cached.clientId || item.payload?.examId === cached.examId)) {
+          await offlineDb.updateSyncItem({
+            ...item,
+            payload: {
+              ...item.payload,
+              title: updates.title !== undefined ? updates.title.trim() : item.payload.title,
+              sundayDate: updates.sundayDate ?? item.payload.sundayDate,
+              syllabus: updates.syllabus !== undefined ? updates.syllabus.trim() : item.payload.syllabus,
+              durationMinutes: updates.durationMinutes && updates.durationMinutes > 0 ? Math.round(updates.durationMinutes) : item.payload.durationMinutes,
+              isScheduled: updates.isScheduled ?? item.payload.isScheduled,
+              scheduledStartAt: updates.isScheduled === false ? null : (updates.scheduledStartAt ?? item.payload.scheduledStartAt),
+              isTimed: updates.isTimed ?? item.payload.isTimed,
+              strictMode: updates.strictMode ?? item.payload.strictMode,
+            },
+          });
+        }
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine) {
+        await runSync(true);
+      }
     }
     return { updated: true };
   },
@@ -1199,11 +1271,20 @@ export const supabaseService = {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'papers' }, () => onChange())
       .subscribe();
 
+    const onOnline = () => onChange();
+    const onVisible = () => {
+      if (!document.hidden && navigator.onLine) onChange();
+    };
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisible);
+
     const poll = window.setInterval(() => {
       if (navigator.onLine) onChange();
     }, 15000);
     return () => {
       window.clearInterval(poll);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisible);
       sb.removeChannel(channel);
     };
   },

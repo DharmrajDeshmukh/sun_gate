@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  AlertCircle,
   BookOpen,
   Calendar,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Pencil,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldAlert,
@@ -46,6 +48,7 @@ export const LibraryPage: React.FC = () => {
   const [leaderboardPaper, setLeaderboardPaper] = useState<PaperSummary | null>(null);
   const [syllabusPaper, setSyllabusPaper] = useState<PaperSummary | null>(null);
   const [launching, setLaunching] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
 
   const loadPapers = async (silent = false) => {
@@ -59,6 +62,16 @@ export const LibraryPage: React.FC = () => {
       if (!silent) setError(err.message || 'Failed to load paper library.');
     } finally {
       if (!silent) setLoading(false);
+    }
+  };
+
+  const handleManualRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await api.retrySync();
+      await loadPapers(true);
+    } finally {
+      setRefreshing(false);
     }
   };
 
@@ -173,13 +186,25 @@ export const LibraryPage: React.FC = () => {
               Browse Sunday mock papers, check syllabi, join scheduled lobbies, and view rankings.
             </p>
           </div>
-          <Link
-            to="/import"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white text-sm font-medium transition shadow-sm"
-          >
-            <Plus className="w-4 h-4" />
-            <span>Import Paper</span>
-          </Link>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition disabled:opacity-50"
+              title="Sync pending papers & refresh latest list from Supabase"
+            >
+              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{refreshing ? 'Syncing…' : 'Refresh'}</span>
+            </button>
+            <Link
+              to="/import"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white text-sm font-medium transition shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Import Paper</span>
+            </Link>
+          </div>
         </div>
 
         {/* Filter strip + Search + View toggle */}
@@ -296,13 +321,41 @@ export const LibraryPage: React.FC = () => {
               const locked = isPaperLocked(p);
               if (locked) {
                 return (
-                  <div key={p.id} className="h-full">
-                    <WaitingLobbyCard
-                      paper={p}
-                      serverOffsetMs={serverOffsetMs}
-                      onUnlockedStart={() => requestStartPaper(p)}
-                      gridCard
-                    />
+                  <div key={p.id} className="h-full flex flex-col gap-2">
+                    {p.syncStatus === 'error' && (
+                      <div className="px-3 py-2 rounded-lg bg-rose-50 border border-rose-200 flex items-center justify-between gap-2 text-[11px] text-rose-700">
+                        <span className="truncate">
+                          <strong>Sync Error:</strong> {p.syncError || 'Failed to publish to Supabase'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleManualRefresh}
+                          className="shrink-0 font-semibold underline hover:text-rose-900"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                    {p.syncStatus === 'pending' && (
+                      <div className="px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 flex items-center justify-between gap-2 text-[11px] text-amber-800">
+                        <span>Pending Sync — not yet visible to others</span>
+                        <button
+                          type="button"
+                          onClick={handleManualRefresh}
+                          className="shrink-0 font-semibold underline hover:text-amber-950"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex-1">
+                      <WaitingLobbyCard
+                        paper={p}
+                        serverOffsetMs={serverOffsetMs}
+                        onUnlockedStart={() => requestStartPaper(p)}
+                        gridCard
+                      />
+                    </div>
                   </div>
                 );
               }
@@ -317,12 +370,31 @@ export const LibraryPage: React.FC = () => {
                       <Calendar className="w-3.5 h-3.5 text-slate-400" />
                       {formatDate(p.sundayDate)}
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      {p.syncStatus === 'pending' && (
-                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
-                          Unsynced
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                      {p.syncStatus === 'error' ? (
+                        <button
+                          type="button"
+                          onClick={handleManualRefresh}
+                          title={p.syncError || 'Sync failed — click to retry'}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                        >
+                          <AlertCircle className="w-3 h-3" />
+                          Sync Error · Retry
+                        </button>
+                      ) : p.syncStatus === 'pending' ? (
+                        <button
+                          type="button"
+                          onClick={handleManualRefresh}
+                          title={p.syncError || 'Pending upload to Supabase — click to retry'}
+                          className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100"
+                        >
+                          Pending Sync
+                        </button>
+                      ) : p.syncStatus === 'synced' ? (
+                        <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50/70 text-emerald-700 border border-emerald-200">
+                          Synced
                         </span>
-                      )}
+                      ) : null}
                       {p.status === 'Completed' ? (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3" />
@@ -335,6 +407,11 @@ export const LibraryPage: React.FC = () => {
                       )}
                     </div>
                   </div>
+                  {p.syncStatus === 'error' && p.syncError && (
+                    <div className="mb-3 px-2.5 py-2 rounded-lg bg-rose-50 border border-rose-200 text-[11px] text-rose-700 leading-snug break-words">
+                      <span className="font-semibold">Sync Error:</span> {p.syncError}
+                    </div>
+                  )}
 
                   {/* Title & Syllabus */}
                   <div className="space-y-1.5 flex-1">
@@ -491,11 +568,29 @@ export const LibraryPage: React.FC = () => {
                                 Scheduled
                               </span>
                             )}
-                            {p.syncStatus === 'pending' && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
-                                Unsynced
+                            {p.syncStatus === 'error' ? (
+                              <button
+                                type="button"
+                                onClick={handleManualRefresh}
+                                title={p.syncError || 'Sync failed — click to retry'}
+                                className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                              >
+                                Sync Error · Retry
+                              </button>
+                            ) : p.syncStatus === 'pending' ? (
+                              <button
+                                type="button"
+                                onClick={handleManualRefresh}
+                                title={p.syncError || 'Pending upload — click to retry'}
+                                className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100"
+                              >
+                                Pending Sync
+                              </button>
+                            ) : p.syncStatus === 'synced' ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-50/70 text-emerald-700 border border-emerald-200">
+                                Synced
                               </span>
-                            )}
+                            ) : null}
                           </div>
                           <button
                             type="button"
