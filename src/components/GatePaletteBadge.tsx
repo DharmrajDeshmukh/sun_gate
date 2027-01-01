@@ -6,6 +6,7 @@ interface GatePaletteBadgeProps {
   label: string | number;
   active?: boolean;
   size?: 'sm' | 'md';
+  className?: string;
   onClick?: () => void;
   title?: string;
 }
@@ -15,6 +16,7 @@ export const GatePaletteBadge: React.FC<GatePaletteBadgeProps> = ({
   label,
   active = false,
   size = 'md',
+  className = '',
   onClick,
   title,
 }) => {
@@ -38,9 +40,9 @@ export const GatePaletteBadge: React.FC<GatePaletteBadgeProps> = ({
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       title={title}
-      className={`inline-flex items-center justify-center font-semibold select-none transition ${dimClass} ${shapeClass} ${
+      className={`inline-flex items-center justify-center font-semibold tabular-nums select-none transition ${dimClass} ${shapeClass} ${
         active ? 'ring-2 ring-offset-1 ring-blue-600 scale-105' : ''
-      } ${onClick ? 'cursor-pointer hover:brightness-105' : ''}`}
+      } ${onClick ? 'cursor-pointer hover:brightness-105' : ''} ${className}`}
     >
       {label}
     </Element>

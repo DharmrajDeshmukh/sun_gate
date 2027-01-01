@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Clock,
   CloudOff,
+  Filter,
   MinusCircle,
   RotateCcw,
   ShieldAlert,
@@ -93,15 +94,19 @@ export const ReviewPage: React.FC = () => {
     <button
       type="button"
       onClick={() => setFilter(key)}
-      className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition border ${
+      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition border ${
         filter === key
-          ? 'bg-[#1e3a5f] text-white border-[#1e3a5f] shadow-sm'
-          : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+          ? 'bg-[#1e3a5f] text-white border-[#1e3a5f]'
+          : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
       }`}
     >
-      {label}
+      <span>{label}</span>
       {typeof count === 'number' && (
-        <span className={`ml-1.5 px-1.5 py-0.5 rounded-full text-[10px] ${filter === key ? 'bg-white/20' : 'bg-slate-100'}`}>
+        <span
+          className={`px-1.5 py-0.5 rounded-md text-[10px] font-semibold tabular-nums ${
+            filter === key ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+          }`}
+        >
           {count}
         </span>
       )}
@@ -111,8 +116,35 @@ export const ReviewPage: React.FC = () => {
   return (
     <AppShell>
       {loading && (
-        <div className="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">
-          Loading post-exam report &amp; solutions...
+        <div className="space-y-5 animate-pulse">
+          <div className="flex items-center justify-between gap-3">
+            <div className="h-5 w-48 rounded-lg bg-slate-200" />
+            <div className="h-9 w-40 rounded-lg bg-slate-200" />
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-6 space-y-5">
+            <div className="flex flex-wrap justify-between gap-4">
+              <div className="space-y-2 flex-1 min-w-[200px]">
+                <div className="h-3.5 w-36 rounded bg-slate-200" />
+                <div className="h-7 w-56 rounded bg-slate-200" />
+                <div className="h-4 w-80 max-w-full rounded bg-slate-100" />
+              </div>
+              <div className="h-24 w-40 rounded-xl bg-slate-100" />
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-4 border-t border-slate-100">
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={i} className="h-14 rounded-lg bg-slate-100" />
+              ))}
+            </div>
+          </div>
+          <div className="space-y-3">
+            {Array.from({ length: 2 }).map((_, i) => (
+              <div key={i} className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
+                <div className="h-4 w-1/3 rounded bg-slate-200" />
+                <div className="h-4 w-full rounded bg-slate-100" />
+                <div className="h-4 w-5/6 rounded bg-slate-100" />
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -121,21 +153,21 @@ export const ReviewPage: React.FC = () => {
       )}
 
       {!loading && data && (
-        <div className="space-y-6">
+        <div className="space-y-5">
           {/* Top Breadcrumb & Actions */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <Link
               to="/analytics"
-              className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#2a6bb5] hover:underline"
+              className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900 transition"
             >
               <ArrowLeft className="w-4 h-4" />
-              Back to Analytics Dashboard
+              Back to Analytics
             </Link>
             {paperObj && (
               <button
                 type="button"
                 onClick={() => requireStudent(() => setShowReattemptModal(true))}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-900 font-bold text-sm shadow-sm"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white font-medium text-sm transition"
               >
                 <RotateCcw className="w-4 h-4" />
                 Re-attempt (Shuffled)
@@ -143,36 +175,38 @@ export const ReviewPage: React.FC = () => {
             )}
           </div>
 
-          {/* Summary Scorecard */}
-          <div className="bg-gradient-to-r from-[#1e3a5f] to-[#2a6bb5] text-white rounded-2xl p-6 shadow-md space-y-5">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <div className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+          {/* Summary Scorecard Hero */}
+          <div className="bg-white rounded-xl border border-slate-200 border-t-4 border-t-[#1e3a5f] overflow-hidden">
+            <div className="p-5 sm:p-6 flex flex-wrap items-start justify-between gap-5">
+              <div className="space-y-1.5 min-w-0 flex-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-blue-600">
                   Post-Exam Evaluation Report · {data.attempt.targetExam}
                 </div>
-                <h1 className="text-2xl font-bold mt-0.5">{data.attempt.examId}</h1>
-                <p className="text-sm text-sky-100 mt-1">{data.attempt.syllabus}</p>
-                <div className="flex flex-wrap items-center gap-3 mt-2 text-xs text-sky-200">
-                  <span>Date: {formatDate(data.attempt.sundayDate)}</span>
-                  <span className="inline-flex items-center gap-1">
-                    <Shuffle className="w-3.5 h-3.5" />
-                    Seed: <code className="text-white">{data.attempt.shuffleSeed}</code>
-                    {data.attempt.shuffleOptions ? ' (Q+Options shuffled)' : ' (Q sequence shuffled)'}
+                <h1 className="text-2xl font-semibold tracking-tight text-slate-900 break-words">
+                  {data.attempt.examId}
+                </h1>
+                <p className="text-sm text-slate-500 leading-relaxed">{data.attempt.syllabus}</p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1.5 text-xs text-slate-500">
+                  <span className="tabular-nums">Date: {formatDate(data.attempt.sundayDate)}</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <Shuffle className="w-3.5 h-3.5 text-slate-400" />
+                    Seed: <code className="font-mono text-slate-700 bg-slate-100 px-1.5 py-0.5 rounded">{data.attempt.shuffleSeed}</code>
+                    <span>{data.attempt.shuffleOptions ? '(Q+Options)' : '(Q sequence)'}</span>
                   </span>
                   {data.attempt.submissionReason === 'AUTO_SUBMIT_VIOLATIONS' && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-600 text-white font-bold border border-red-300">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 font-semibold border border-red-200 tabular-nums">
                       <ShieldAlert className="w-3.5 h-3.5" />
                       Auto-submitted ({data.attempt.violationCount}/3 tab violations)
                     </span>
                   )}
                   {data.attempt.submissionReason === 'TIME_UP' && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-900 font-bold">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
                       <Clock className="w-3.5 h-3.5" />
                       Auto-submitted (Time Up)
                     </span>
                   )}
                   {data.attempt.syncStatus === 'pending' && (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/50 font-bold">
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold">
                       <CloudOff className="w-3.5 h-3.5" />
                       Saved Offline — will sync automatically when online
                     </span>
@@ -180,26 +214,26 @@ export const ReviewPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="bg-white/15 border border-white/25 rounded-xl px-5 py-3 text-center min-w-[140px]">
-                <div className="text-xs uppercase tracking-wider text-sky-100">Final Score</div>
-                <div className="text-3xl font-extrabold text-amber-300">
+              <div className="bg-slate-50 border border-slate-200 rounded-xl px-5 py-4 text-center min-w-[152px] shrink-0">
+                <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Final Score</div>
+                <div className="text-3xl font-semibold tracking-tight text-slate-900 tabular-nums mt-0.5">
                   {formatScore(data.attempt.scorePercent, 1)}%
                 </div>
-                <div className="text-xs text-white font-semibold">
+                <div className="text-xs text-slate-600 font-medium tabular-nums mt-0.5">
                   {formatScore(data.attempt.rawScore, 2)} / {formatScore(data.attempt.maxScore, 2)} marks
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-4 border-t border-white/20 text-center">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-slate-200 border-t border-slate-200">
               <StatPill label="Accuracy" value={`${formatScore(data.attempt.accuracyPercent, 1)}%`} />
               <StatPill label="Attempt Rate" value={`${formatScore(data.attempt.attemptRatePercent, 1)}%`} />
-              <StatPill label="Correct" value={String(data.attempt.correctCount)} color="text-emerald-300" />
-              <StatPill label="Wrong" value={String(data.attempt.wrongCount)} color="text-rose-300" />
+              <StatPill label="Correct" value={String(data.attempt.correctCount)} color="text-emerald-700" />
+              <StatPill label="Wrong" value={String(data.attempt.wrongCount)} color="text-rose-700" />
               <StatPill
                 label="Negative Lost"
                 value={data.attempt.negativeMarksLost > 0 ? `-${formatScore(data.attempt.negativeMarksLost, 2)}` : '0'}
-                color="text-rose-300"
+                color={data.attempt.negativeMarksLost > 0 ? 'text-rose-700' : 'text-slate-900'}
               />
               <StatPill label="Time Taken" value={formatDurationShort(data.attempt.totalTimeSeconds)} />
             </div>
@@ -207,8 +241,8 @@ export const ReviewPage: React.FC = () => {
 
           {/* Proctoring Violation Log (if any violations occurred) */}
           {data.attempt.violationCount > 0 && (
-            <div className="bg-red-50 border border-red-200 rounded-xl p-4 space-y-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-red-800">
+            <div className="bg-red-50/70 border border-red-200 rounded-xl p-5 space-y-3">
+              <div className="flex items-center gap-2 text-sm font-semibold text-red-800 tabular-nums">
                 <ShieldAlert className="w-4 h-4" />
                 <span>Proctoring Violation Log ({data.attempt.violationCount} recorded)</span>
               </div>
@@ -216,17 +250,17 @@ export const ReviewPage: React.FC = () => {
                 <table className="w-full text-xs whitespace-nowrap">
                   <thead className="text-red-700 border-b border-red-200">
                     <tr>
-                      <th className="text-left py-1.5 pr-3">#</th>
-                      <th className="text-left py-1.5 pr-3">Event</th>
-                      <th className="text-left py-1.5">Timestamp</th>
+                      <th className="text-left py-2 pr-4 font-semibold">#</th>
+                      <th className="text-left py-2 pr-4 font-semibold">Event</th>
+                      <th className="text-right py-2 font-semibold">Timestamp</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-red-100 text-red-900">
                     {(data.attempt.violationLogs || []).map((log, i) => (
                       <tr key={i}>
-                        <td className="py-1.5 pr-3 font-bold">{log.count}</td>
-                        <td className="py-1.5 pr-3 font-mono">{log.event}</td>
-                        <td className="py-1.5">{new Date(log.timestamp).toLocaleString()}</td>
+                        <td className="py-2 pr-4 font-semibold tabular-nums">{log.count}</td>
+                        <td className="py-2 pr-4 font-mono">{log.event}</td>
+                        <td className="py-2 text-right tabular-nums">{new Date(log.timestamp).toLocaleString()}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -236,30 +270,32 @@ export const ReviewPage: React.FC = () => {
           )}
 
           {/* Top View Switcher: Solutions vs Leaderboard */}
-          <div className="flex items-center gap-2 border-b border-slate-200 pb-3">
-            <button
-              type="button"
-              onClick={() => setActiveView('solutions')}
-              className={`px-4 py-2 rounded-lg text-sm font-bold transition ${
-                activeView === 'solutions'
-                  ? 'bg-[#1e3a5f] text-white shadow-sm'
-                  : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              Report &amp; Solutions
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveView('leaderboard')}
-              className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-bold transition ${
-                activeView === 'leaderboard'
-                  ? 'bg-amber-400 text-slate-900 shadow-sm'
-                  : 'bg-white text-slate-700 border border-slate-300 hover:bg-slate-50'
-              }`}
-            >
-              <Trophy className="w-4 h-4" />
-              Leaderboard
-            </button>
+          <div className="flex items-center justify-between flex-wrap gap-3 border-b border-slate-200">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setActiveView('solutions')}
+                className={`px-4 py-2.5 text-sm font-medium border-b-2 transition -mb-px ${
+                  activeView === 'solutions'
+                    ? 'border-[#1e3a5f] text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                Report &amp; Solutions
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveView('leaderboard')}
+                className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-sm font-medium border-b-2 transition -mb-px ${
+                  activeView === 'leaderboard'
+                    ? 'border-[#1e3a5f] text-slate-900'
+                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                <Trophy className="w-4 h-4" />
+                Leaderboard
+              </button>
+            </div>
           </div>
 
           {activeView === 'leaderboard' ? (
@@ -282,8 +318,18 @@ export const ReviewPage: React.FC = () => {
           {/* Question-by-Question Review Cards */}
           <div className="space-y-4">
             {filteredItems.length === 0 ? (
-              <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-                No questions match this filter tab.
+              <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
+                <div className="w-10 h-10 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto">
+                  <Filter className="w-5 h-5" />
+                </div>
+                <p className="text-sm text-slate-500">No questions match this filter tab.</p>
+                <button
+                  type="button"
+                  onClick={() => setFilter('all')}
+                  className="px-3.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
+                >
+                  Show All Questions
+                </button>
               </div>
             ) : (
               filteredItems.map((item) => {
@@ -292,7 +338,7 @@ export const ReviewPage: React.FC = () => {
                     ? 'border-l-emerald-500'
                     : item.result === 'wrong'
                       ? 'border-l-rose-500'
-                      : 'border-l-slate-400';
+                      : 'border-l-slate-300';
 
                 const userSet = new Set(
                   item.type === 'MSQ' && item.userAnswerDisplay
@@ -310,54 +356,54 @@ export const ReviewPage: React.FC = () => {
                 return (
                   <article
                     key={item.originalQuestionId}
-                    className={`bg-white rounded-xl border border-slate-200 border-l-4 ${borderColor} shadow-sm overflow-hidden`}
+                    className={`bg-white rounded-xl border border-slate-200 border-l-4 ${borderColor} overflow-hidden`}
                   >
                     {/* Header strip */}
-                    <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div className="px-5 py-3 bg-slate-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-bold text-[#1e3a5f] text-sm">
-                          Attempt Q{item.attemptNumber}
+                        <span className="font-semibold text-slate-900 text-sm tabular-nums">
+                          Q{item.attemptNumber}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-mono text-[11px] font-bold">
-                          Paper ID: {item.originalQuestionId}
+                        <span className="px-2 py-0.5 rounded-md bg-slate-200/70 text-slate-700 font-mono text-[11px] font-medium">
+                          {item.originalQuestionId}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-blue-100 text-blue-800 text-[11px] font-bold">
+                        <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-semibold">
                           {item.type}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[11px] font-medium border border-indigo-200">
+                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-medium">
                           {item.topic}
                         </span>
-                        <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-[11px]">
+                        <span className="px-2 py-0.5 rounded-md bg-white text-slate-500 border border-slate-200 text-[11px]">
                           {item.difficulty}
                         </span>
                         {item.tag && (
-                          <span className="text-[11px] text-slate-500 italic">#{item.tag}</span>
+                          <span className="text-[11px] text-slate-400 italic">#{item.tag}</span>
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2.5 text-xs font-semibold">
-                        <span className="inline-flex items-center gap-1 text-slate-600">
-                          <Clock className="w-3.5 h-3.5" />
+                      <div className="flex flex-wrap items-center gap-2.5 text-xs font-medium tabular-nums">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-slate-600">
+                          <Clock className="w-3 h-3 text-slate-400" />
                           {item.timeSpent}s
                         </span>
                         <span
-                          className={`px-2 py-0.5 rounded font-mono font-bold ${
+                          className={`px-2 py-0.5 rounded-md font-mono font-semibold border ${
                             item.marksAwarded > 0
-                              ? 'bg-emerald-100 text-emerald-800'
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : item.marksAwarded < 0
-                                ? 'bg-rose-100 text-rose-800'
-                                : 'bg-slate-200 text-slate-700'
+                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                : 'bg-white text-slate-600 border-slate-200'
                           }`}
                         >
                           {formatSignedMarks(item.marksAwarded)} marks
                         </span>
                         {item.result === 'correct' ? (
-                          <span className="inline-flex items-center gap-1 text-emerald-700">
+                          <span className="inline-flex items-center gap-1 text-emerald-700 font-semibold">
                             <CheckCircle2 className="w-4 h-4" />
                             Correct
                           </span>
                         ) : item.result === 'wrong' ? (
-                          <span className="inline-flex items-center gap-1 text-rose-700">
+                          <span className="inline-flex items-center gap-1 text-rose-700 font-semibold">
                             <XCircle className="w-4 h-4" />
                             Wrong
                           </span>
@@ -373,10 +419,10 @@ export const ReviewPage: React.FC = () => {
                     {/* Special GATE rule notice for marked states */}
                     {(item.status === 'marked' || item.status === 'answered_marked') && (
                       <div
-                        className={`px-5 py-1.5 text-[11px] font-semibold border-b ${
+                        className={`px-5 py-2 text-[11px] font-medium border-b ${
                           item.status === 'answered_marked'
-                            ? 'bg-purple-50 text-purple-800 border-purple-100'
-                            : 'bg-amber-50 text-amber-800 border-amber-100'
+                            ? 'bg-purple-50/70 text-purple-800 border-purple-100'
+                            : 'bg-amber-50/70 text-amber-800 border-amber-100'
                         }`}
                       >
                         {item.status === 'answered_marked'
@@ -386,8 +432,8 @@ export const ReviewPage: React.FC = () => {
                     )}
 
                     {/* Body */}
-                    <div className="p-5 space-y-4">
-                      <div className="text-sm sm:text-[15px] text-slate-900">
+                    <div className="p-5 sm:p-6 space-y-5">
+                      <div className="text-sm sm:text-[15px] leading-relaxed text-slate-900">
                         <MathMarkdown content={item.question} />
                       </div>
 
@@ -398,36 +444,38 @@ export const ReviewPage: React.FC = () => {
                             const opt = item.options[dispLabel];
                             const isUser = item.counted && userSet.has(dispLabel);
                             const isOfficial = offSet.has(dispLabel);
-                            let cls = 'bg-slate-50 border-slate-200 text-slate-800';
-                            if (isOfficial) cls = 'bg-emerald-50 border-emerald-500 text-emerald-950';
-                            else if (isUser && !isOfficial) cls = 'bg-rose-50 border-rose-400 text-rose-950';
+                            let cls = 'bg-slate-50/70 border-slate-200 text-slate-800';
+                            if (isOfficial) cls = 'bg-emerald-50/70 border-emerald-400 text-emerald-950';
+                            else if (isUser && !isOfficial) cls = 'bg-rose-50/70 border-rose-300 text-rose-950';
 
                             return (
-                              <div key={dispLabel} className={`p-3 rounded-lg border-2 text-sm flex items-start gap-2 ${cls}`}>
-                                <span className="font-bold shrink-0">{dispLabel})</span>
-                                <div className="flex-1 min-w-0">
+                              <div key={dispLabel} className={`p-3 rounded-lg border text-sm flex items-start gap-2 ${cls}`}>
+                                <span className="font-semibold shrink-0 tabular-nums">{dispLabel})</span>
+                                <div className="flex-1 min-w-0 leading-relaxed">
                                   <MathMarkdown content={opt?.text || ''} inline />
                                   {item.optionMap && opt?.originalLabel && opt.originalLabel !== dispLabel && (
                                     <span className="ml-2 text-[10px] font-mono text-slate-500">
                                       (orig {opt.originalLabel})
                                     </span>
                                   )}
-                                  <div className="flex gap-1.5 mt-1">
-                                    {isOfficial && (
-                                      <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-bold">
-                                        Official
-                                      </span>
-                                    )}
-                                    {isUser && (
-                                      <span
-                                        className={`px-1.5 py-0.5 rounded text-white text-[10px] font-bold ${
-                                          isOfficial ? 'bg-blue-600' : 'bg-rose-600'
-                                        }`}
-                                      >
-                                        Your Pick
-                                      </span>
-                                    )}
-                                  </div>
+                                  {(isOfficial || isUser) && (
+                                    <div className="flex gap-1.5 mt-1.5">
+                                      {isOfficial && (
+                                        <span className="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-semibold">
+                                          Official
+                                        </span>
+                                      )}
+                                      {isUser && (
+                                        <span
+                                          className={`px-1.5 py-0.5 rounded text-white text-[10px] font-semibold ${
+                                            isOfficial ? 'bg-blue-600' : 'bg-rose-600'
+                                          }`}
+                                        >
+                                          Your Pick
+                                        </span>
+                                      )}
+                                    </div>
+                                  )}
                                 </div>
                               </div>
                             );
@@ -435,35 +483,35 @@ export const ReviewPage: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Answer Comparison Bar */}
-                      <div className="flex flex-wrap items-center gap-4 px-4 py-2.5 rounded-lg bg-slate-100 border border-slate-200 text-xs sm:text-sm">
-                        <div>
-                          <span className="text-slate-500 font-medium">Your Answer: </span>
-                          <span className="font-mono font-bold text-slate-900">
+                      {/* Side-by-Side Answer Comparison */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="px-4 py-3 rounded-lg bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                          <span className="text-xs font-medium text-slate-500">Your Answer</span>
+                          <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
                             {item.counted && item.userAnswerDisplay ? item.userAnswerDisplay : '—'}
                           </span>
                         </div>
-                        <div>
-                          <span className="text-slate-500 font-medium">Official Answer: </span>
-                          <span className="font-mono font-bold text-emerald-700">
+                        <div className="px-4 py-3 rounded-lg bg-emerald-50/50 border border-emerald-200 flex items-center justify-between gap-3">
+                          <span className="text-xs font-medium text-emerald-700">Official Answer</span>
+                          <span className="font-mono text-sm font-semibold text-emerald-800 tabular-nums">
                             {item.officialAnswerDisplay}
                             {item.type === 'NAT' && item.tolerance > 0 ? ` (±${item.tolerance})` : ''}
                           </span>
                         </div>
-                        {item.optionMap && (item.type === 'MCQ' || item.type === 'MSQ') && (
-                          <div className="text-xs text-slate-500">
-                            Original Doc Key: <strong className="font-mono">{item.officialAnswerOriginal}</strong>
-                          </div>
-                        )}
                       </div>
+                      {item.optionMap && (item.type === 'MCQ' || item.type === 'MSQ') && (
+                        <div className="text-[11px] text-slate-500 -mt-2">
+                          Original Doc Key: <strong className="font-mono text-slate-700">{item.officialAnswerOriginal}</strong>
+                        </div>
+                      )}
 
                       {/* Step-by-step Explanation */}
                       {item.explanation && (
-                        <div className="p-4 rounded-xl bg-sky-50/80 border border-sky-200 space-y-1.5">
-                          <div className="text-xs font-bold uppercase tracking-wider text-[#1e3a5f]">
+                        <div className="p-4 sm:p-5 rounded-xl bg-slate-50/90 border border-slate-200 border-l-4 border-l-blue-500 space-y-2">
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600">
                             Step-by-Step Solution &amp; Shortcut
                           </div>
-                          <div className="text-sm text-slate-800">
+                          <div className="text-sm leading-relaxed text-slate-800">
                             <MathMarkdown content={item.explanation} />
                           </div>
                         </div>
@@ -492,10 +540,10 @@ export const ReviewPage: React.FC = () => {
 const StatPill: React.FC<{ label: string; value: string; color?: string }> = ({
   label,
   value,
-  color = 'text-white',
+  color = 'text-slate-900',
 }) => (
-  <div className="bg-white/10 rounded-lg py-2 px-3">
-    <div className="text-[11px] text-sky-200">{label}</div>
-    <div className={`text-lg font-bold ${color}`}>{value}</div>
+  <div className="bg-white py-3.5 px-4 text-center">
+    <div className="text-[11px] font-medium text-slate-500">{label}</div>
+    <div className={`text-lg font-semibold tabular-nums mt-0.5 ${color}`}>{value}</div>
   </div>
 );

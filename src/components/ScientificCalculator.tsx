@@ -394,7 +394,7 @@ export const ScientificCalculator: React.FC<ScientificCalculatorProps> = ({ open
               </div>
               <span className="truncate max-w-[200px]" title={expr}>{expr}</span>
             </div>
-            <div className="text-right font-mono text-2xl font-bold text-slate-900 truncate pt-0.5">
+            <div className="text-right font-mono tabular-nums text-2xl font-bold text-slate-900 truncate pt-0.5">
               {display}
             </div>
           </div>

@@ -96,55 +96,63 @@ export const EditPaperModal: React.FC<EditPaperModalProps> = ({ paper, onClose, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-2 sm:p-4">
+    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-4">
       <form
         onSubmit={handleSubmit}
-        className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-[94vw] max-h-[90dvh] flex flex-col overflow-hidden"
+        className="bg-white rounded-xl shadow-xl border border-slate-200 max-w-lg w-[94vw] max-h-[85dvh] flex flex-col overflow-hidden"
       >
-        <div className="bg-[#1e3a5f] text-white px-5 py-3.5 flex items-center justify-between">
-          <div className="font-bold">Edit Paper Settings — {paper.examId}</div>
-          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-white/15">
+        <div className="bg-white px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+          <div className="min-w-0">
+            <h2 className="font-semibold text-base text-slate-900 truncate">Edit Paper Settings</h2>
+            <p className="text-xs text-slate-500 font-mono truncate">{paper.examId}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition shrink-0"
+            aria-label="Close"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 space-y-4 text-sm max-h-[75vh] overflow-y-auto">
+        <div className="p-5 space-y-4 text-sm overflow-y-auto flex-1 min-h-0">
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Display Title</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">Display Title</label>
               <input
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 transition"
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Sunday Date</label>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">Sunday Date</label>
               <input
                 type="date"
                 value={sundayDate}
                 onChange={(e) => setSundayDate(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 tabular-nums transition"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">Syllabus</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">Syllabus</label>
             <textarea
               rows={2}
               value={syllabus}
               onChange={(e) => setSyllabus(e.target.value)}
-              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm"
+              className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm text-slate-900 leading-relaxed transition"
             />
           </div>
 
           {/* Scheduling */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-            <label className="flex items-center justify-between cursor-pointer">
-              <div className="flex items-center gap-2 font-semibold text-slate-800">
-                <Calendar className="w-4 h-4 text-[#2a6bb5]" />
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <div className="flex items-center gap-2 font-medium text-slate-800 text-sm">
+                <Calendar className="w-4 h-4 text-blue-600 shrink-0" />
                 <span>Schedule exact date &amp; start time</span>
               </div>
               <input
@@ -155,27 +163,27 @@ export const EditPaperModal: React.FC<EditPaperModalProps> = ({ paper, onClose, 
                   setIsScheduled(next);
                   if (next) setStrictMode(true);
                 }}
-                className="w-4 h-4 accent-[#1e3a5f]"
+                className="w-4 h-4 accent-[#1e3a5f] shrink-0"
               />
             </label>
             {isScheduled && (
               <div className="grid grid-cols-2 gap-3 pt-1">
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">Start Date (local)</label>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Start Date (local)</label>
                   <input
                     type="date"
                     value={schedDate}
                     onChange={(e) => setSchedDate(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 tabular-nums"
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-slate-500 mb-1">Start Time (local)</label>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Start Time (local)</label>
                   <input
                     type="time"
                     value={schedTime}
                     onChange={(e) => setSchedTime(e.target.value)}
-                    className="w-full px-2.5 py-1.5 rounded border border-slate-300 bg-white text-xs"
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 tabular-nums"
                   />
                 </div>
                 <div className="col-span-2 text-[11px] text-slate-500">
@@ -186,10 +194,10 @@ export const EditPaperModal: React.FC<EditPaperModalProps> = ({ paper, onClose, 
           </div>
 
           {/* Timer */}
-          <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-            <label className="flex items-center justify-between cursor-pointer">
-              <div className="flex items-center gap-2 font-semibold text-slate-800">
-                <Clock className="w-4 h-4 text-emerald-600" />
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <label className="flex items-center justify-between gap-3 cursor-pointer">
+              <div className="flex items-center gap-2 font-medium text-slate-800 text-sm">
+                <Clock className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>Enable countdown timer</span>
               </div>
               <input
@@ -200,18 +208,18 @@ export const EditPaperModal: React.FC<EditPaperModalProps> = ({ paper, onClose, 
                   setIsTimed(next);
                   if (!next && !isScheduled) setStrictMode(false);
                 }}
-                className="w-4 h-4 accent-[#1e3a5f]"
+                className="w-4 h-4 accent-[#1e3a5f] shrink-0"
               />
             </label>
             {isTimed ? (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5 pt-0.5">
                 <label className="text-xs text-slate-600">Duration (minutes):</label>
                 <input
                   type="number"
                   min={1}
                   value={durationMinutes}
                   onChange={(e) => setDurationMinutes(Number(e.target.value))}
-                  className="w-24 px-2.5 py-1 rounded border border-slate-300 bg-white text-xs font-semibold"
+                  className="w-24 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-900 tabular-nums"
                 />
               </div>
             ) : (
@@ -222,11 +230,11 @@ export const EditPaperModal: React.FC<EditPaperModalProps> = ({ paper, onClose, 
           </div>
 
           {/* Strict mode */}
-          <label className="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-4 h-4 text-amber-600" />
+          <label className="flex items-center justify-between gap-3 p-4 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+            <div className="flex items-center gap-2.5">
+              <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
               <div>
-                <div className="font-semibold text-slate-800 text-sm">Enable anti-cheat (strict mode)</div>
+                <div className="font-medium text-slate-800 text-sm">Enable anti-cheat (strict mode)</div>
                 <div className="text-[11px] text-slate-500">2 warnings, 3rd violation auto-submits exam</div>
               </div>
             </div>
@@ -234,23 +242,23 @@ export const EditPaperModal: React.FC<EditPaperModalProps> = ({ paper, onClose, 
               type="checkbox"
               checked={strictMode}
               onChange={(e) => setStrictMode(e.target.checked)}
-              className="w-4 h-4 accent-[#1e3a5f]"
+              className="w-4 h-4 accent-[#1e3a5f] shrink-0"
             />
           </label>
         </div>
 
-        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex justify-end gap-2">
+        <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2 shrink-0">
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-lg text-sm font-medium text-slate-700 hover:bg-slate-200"
+            className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:bg-slate-100 transition"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white text-sm font-semibold disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white text-sm font-medium transition disabled:opacity-60"
           >
             <Save className="w-4 h-4" />
             {saving ? 'Saving...' : 'Save Settings'}
