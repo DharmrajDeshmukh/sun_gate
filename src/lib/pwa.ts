@@ -20,6 +20,23 @@ export function applySwUpdate(): void {
   }
 }
 
+/** Used ONLY from error recovery screens when the user explicitly clicks Reload Latest Version. */
+export async function forceReloadLatestApp(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    if (updateFn) {
+      await updateFn(true);
+    }
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    }
+  } catch {
+    // ignore
+  }
+  window.location.reload();
+}
+
 export function initPwaRegistration(): void {
   if (typeof window === 'undefined') return;
   try {

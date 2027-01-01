@@ -301,31 +301,69 @@ export const supabaseService = {
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       try {
         await runSync(false);
-        const [papersRes, questionsRes, attemptsRes] = await Promise.all([
+        const [papersRes, attemptsRes] = await Promise.all([
           withTimeout(sb.from('papers').select('*').order('sunday_date', { ascending: true }).order('id', { ascending: true })),
-          withTimeout(sb.from('questions').select('*').order('order_index', { ascending: true })),
           currentRegNo
             ? withTimeout(sb.from('attempts').select('*').eq('student_reg_no', currentRegNo))
             : Promise.resolve({ data: [], error: null }),
         ]);
 
+        // Paginate questions fetch past Supabase PostgREST 1,000-row default limit!
+        let allQuestions: any[] = [];
+        let questionsFetchOk = false;
+        if (!papersRes.error && Array.isArray(papersRes.data)) {
+          const PAGE_SIZE = 1000;
+          let from = 0;
+          questionsFetchOk = true;
+          while (true) {
+            const qPage = await withTimeout(
+              sb
+                .from('questions')
+                .select('*')
+                .order('paper_id', { ascending: true })
+                .order('order_index', { ascending: true })
+                .range(from, from + PAGE_SIZE - 1),
+            );
+            if (qPage.error || !Array.isArray(qPage.data)) {
+              questionsFetchOk = false;
+              break;
+            }
+            allQuestions = allQuestions.concat(qPage.data);
+            if (qPage.data.length < PAGE_SIZE) break;
+            from += PAGE_SIZE;
+          }
+        }
+
         if (!papersRes.error && Array.isArray(papersRes.data)) {
           const existingLocalPapers = await offlineDb.getAllPapers();
+          const existingByExam = new Map(existingLocalPapers.map((p) => [p.examId, p]));
           const pendingPaperKeys = new Set(existingLocalPapers.filter((p) => p.syncStatus === 'pending').map((p) => p.examId));
 
           const qByPaper = new Map<number, ParsedQuestionPreview[]>();
-          for (const qr of questionsRes.data || []) {
-            const arr = qByPaper.get(qr.paper_id) || [];
-            arr.push(hydrateSbQuestion(qr));
-            qByPaper.set(qr.paper_id, arr);
+          if (questionsFetchOk) {
+            for (const qr of allQuestions) {
+              const arr = qByPaper.get(qr.paper_id) || [];
+              arr.push(hydrateSbQuestion(qr));
+              qByPaper.set(qr.paper_id, arr);
+            }
           }
 
           for (const p of papersRes.data) {
             if (pendingPaperKeys.has(p.exam_id)) continue;
+            const prev = existingByExam.get(p.exam_id);
+            const fetchedQs = qByPaper.get(p.id);
+            // Never wipe non-empty cached questions if a questions query failed or returned empty unexpectedly
+            const finalQs =
+              questionsFetchOk && fetchedQs && fetchedQs.length > 0
+                ? fetchedQs
+                : prev?.questions?.length
+                  ? prev.questions
+                  : fetchedQs || [];
             await offlineDb.putPaper({
               key: p.exam_id,
               id: Number(p.id),
-              clientId: p.client_id || generateClientId(),
+              localId: prev?.localId ?? (prev && prev.id < 0 ? prev.id : undefined),
+              clientId: p.client_id || prev?.clientId || generateClientId(),
               examId: p.exam_id,
               title: p.title || p.exam_id,
               sundayDate: p.sunday_date,
@@ -343,7 +381,7 @@ export const supabaseService = {
               createdByName: p.created_by_name || 'Member',
               createdAt: p.created_at,
               rawText: p.raw_content || '',
-              questions: qByPaper.get(p.id) || [],
+              questions: finalQs,
               syncStatus: 'synced',
               updatedAt: Date.now(),
             });
@@ -650,7 +688,13 @@ export const supabaseService = {
   async deletePaper(id: number) {
     const sb = requireClient();
     const cached = await offlineDb.getPaperById(id);
-    if (cached) await offlineDb.deletePaper(cached.examId);
+    if (cached) {
+      await offlineDb.deletePaper(cached.examId);
+      // Prevent orphaned queued offline upload from resurrecting a deleted paper on reconnect
+      await offlineDb.removeSyncItemsMatching(
+        (item) => item.entityType === 'PAPER' && (item.payload?.clientId === cached.clientId || item.payload?.examId === cached.examId),
+      );
+    }
     if (id > 0) {
       const { error } = await withTimeout(sb.from('papers').delete().eq('id', id));
       if (error) throw new Error(error.message);
@@ -710,6 +754,20 @@ export const supabaseService = {
       paper = await offlineDb.getPaperById(params.paperId);
     }
     if (!paper) throw new Error('Paper not cached locally yet. Connect once to download it.');
+
+    // Worst-case guard: if cached paper had 0 questions (e.g. previous truncated fetch), fetch directly by paper_id
+    if ((!paper.questions || paper.questions.length === 0) && supabase && navigator.onLine && paper.id > 0) {
+      const qRes = await withTimeout(
+        supabase.from('questions').select('*').eq('paper_id', paper.id).order('order_index', { ascending: true }),
+      );
+      if (!qRes.error && Array.isArray(qRes.data) && qRes.data.length > 0) {
+        paper = { ...paper, questions: qRes.data.map(hydrateSbQuestion), updatedAt: Date.now() };
+        await offlineDb.putPaper(paper);
+      }
+    }
+    if (!paper.questions || paper.questions.length === 0) {
+      throw new Error(`Paper "${paper.examId}" has no questions loaded yet. Refresh while online and try again.`);
+    }
 
     // Offline-safe clock skew check for scheduled exams
     if (paper.isScheduled && paper.scheduledStartAt) {
@@ -779,34 +837,40 @@ export const supabaseService = {
 
       const qMap = new Map(paper.questions.map((q) => [q.id, q]));
       const sections: string[] = [];
-      const questions = snap.orderEntries.map((entry) => {
-        const q = qMap.get(entry.originalQuestionId)!;
-        if (!sections.includes(entry.section)) sections.push(entry.section);
-        const displayOptions: Record<string, string> = {};
-        if (q.type === 'MCQ' || q.type === 'MSQ') {
-          for (const disp of ['A', 'B', 'C', 'D']) {
-            const orig = entry.optionMap ? entry.optionMap[disp] : disp;
-            displayOptions[disp] = q.options[orig] ?? '';
+      const questions = snap.orderEntries
+        .map((entry) => {
+          const q = qMap.get(entry.originalQuestionId);
+          if (!q) return null;
+          if (!sections.includes(entry.section)) sections.push(entry.section);
+          const displayOptions: Record<string, string> = {};
+          if (q.type === 'MCQ' || q.type === 'MSQ') {
+            for (const disp of ['A', 'B', 'C', 'D']) {
+              const orig = entry.optionMap ? entry.optionMap[disp] : disp;
+              displayOptions[disp] = q.options[orig] ?? '';
+            }
           }
-        }
-        const st = snap.responses[q.id] || { status: 'not_visited' as QuestionStatus, response: '', timeSpent: 0 };
-        return {
-          attemptNumber: entry.attemptNumber,
-          key: q.id,
-          section: entry.section,
-          type: q.type,
-          marks: q.marks,
-          neg: q.neg,
-          negLabel: q.negLabel,
-          question: q.question,
-          options: displayOptions,
-          state: {
-            status: st.status || 'not_visited',
-            response: st.response || '',
-            timeSpent: st.timeSpent || 0,
-          },
-        };
-      });
+          const st = snap.responses[q.id] || { status: 'not_visited' as QuestionStatus, response: '', timeSpent: 0 };
+          return {
+            attemptNumber: entry.attemptNumber,
+            key: q.id,
+            section: entry.section,
+            type: q.type,
+            marks: q.marks,
+            neg: q.neg,
+            negLabel: q.negLabel,
+            question: q.question,
+            options: displayOptions,
+            state: {
+              status: st.status || 'not_visited',
+              response: st.response || '',
+              timeSpent: st.timeSpent || 0,
+            },
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null);
+      if (questions.length === 0) {
+        throw new Error(`Questions for "${paper.examId}" are missing from local cache. Connect online and refresh the Library.`);
+      }
 
       return {
         attemptId: snap.attemptId,
@@ -1000,44 +1064,47 @@ export const supabaseService = {
     const evaluated = evaluateAttemptClient(paper.questions, attempt.orderEntries, attempt.responses || {});
     const evalMap = new Map(evaluated.perQuestion.map((p) => [p.originalQuestionId, p]));
 
-    const items = attempt.orderEntries.map((entry) => {
-      const q = qMap.get(entry.originalQuestionId)!;
-      const ev = evalMap.get(q.id)!;
-      const displayOptions: Record<string, { text: string; originalLabel: string }> = {};
-      if (q.type === 'MCQ' || q.type === 'MSQ') {
-        for (const disp of ['A', 'B', 'C', 'D']) {
-          const orig = entry.optionMap ? entry.optionMap[disp] : disp;
-          displayOptions[disp] = { text: q.options[orig] ?? '', originalLabel: orig };
+    const items = attempt.orderEntries
+      .map((entry) => {
+        const q = qMap.get(entry.originalQuestionId);
+        const ev = q ? evalMap.get(q.id) : undefined;
+        if (!q || !ev) return null;
+        const displayOptions: Record<string, { text: string; originalLabel: string }> = {};
+        if (q.type === 'MCQ' || q.type === 'MSQ') {
+          for (const disp of ['A', 'B', 'C', 'D']) {
+            const orig = entry.optionMap ? entry.optionMap[disp] : disp;
+            displayOptions[disp] = { text: q.options[orig] ?? '', originalLabel: orig };
+          }
         }
-      }
-      return {
-        attemptNumber: entry.attemptNumber,
-        originalQuestionId: q.id,
-        section: q.section,
-        type: q.type,
-        marks: q.marks,
-        neg: q.neg,
-        negLabel: q.negLabel,
-        topic: q.topic,
-        difficulty: q.difficulty,
-        tag: q.tag,
-        question: q.question,
-        options: displayOptions,
-        optionMap: entry.optionMap,
-        explanation: q.explanation,
-        tolerance: q.tolerance,
-        status: ev.status,
-        counted: ev.counted,
-        result: ev.result,
-        userAnswerDisplay: ev.userAnswerDisplay,
-        userAnswerOriginal: ev.userAnswerOriginal,
-        officialAnswerDisplay: ev.officialAnswerDisplay || remapOrigToDisplay(q.answer, q.type, entry.optionMap),
-        officialAnswerOriginal: q.answer,
-        marksAwarded: ev.marksAwarded,
-        negativeLost: ev.negativeLost,
-        timeSpent: ev.timeSpent,
-      };
-    });
+        return {
+          attemptNumber: entry.attemptNumber,
+          originalQuestionId: q.id,
+          section: q.section,
+          type: q.type,
+          marks: q.marks,
+          neg: q.neg,
+          negLabel: q.negLabel,
+          topic: q.topic,
+          difficulty: q.difficulty,
+          tag: q.tag,
+          question: q.question,
+          options: displayOptions,
+          optionMap: entry.optionMap,
+          explanation: q.explanation,
+          tolerance: q.tolerance,
+          status: ev.status,
+          counted: ev.counted,
+          result: ev.result,
+          userAnswerDisplay: ev.userAnswerDisplay,
+          userAnswerOriginal: ev.userAnswerOriginal,
+          officialAnswerDisplay: ev.officialAnswerDisplay || remapOrigToDisplay(q.answer, q.type, entry.optionMap),
+          officialAnswerOriginal: q.answer,
+          marksAwarded: ev.marksAwarded,
+          negativeLost: ev.negativeLost,
+          timeSpent: ev.timeSpent,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null);
 
     return {
       attempt: {
@@ -1080,10 +1147,15 @@ export const supabaseService = {
     const existing = await offlineDb.getAttemptById(attemptId);
     if (existing) {
       await offlineDb.deleteAttempt(existing.key);
+      // Prevent orphaned queued offline attempt from resurrecting after deletion on reconnect
+      await offlineDb.removeSyncItemsMatching(
+        (item) => item.entityType === 'ATTEMPT' && item.payload?.clientId === existing.clientId,
+      );
     }
-    if (supabase && navigator.onLine && attemptId > 0) {
+    const serverAttemptId = existing && existing.id > 0 ? existing.id : attemptId;
+    if (supabase && navigator.onLine && serverAttemptId > 0) {
       const { error } = await withTimeout(
-        supabase.from('attempts').delete().eq('id', attemptId).eq('student_reg_no', normalizeRegNo(current.regNo)),
+        supabase.from('attempts').delete().eq('id', serverAttemptId).eq('student_reg_no', normalizeRegNo(current.regNo)),
       );
       if (error && !isNetworkError(error)) throw new Error(error.message);
     }

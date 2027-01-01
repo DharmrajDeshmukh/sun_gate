@@ -20,6 +20,7 @@ export type SyncItemStatus = 'pending' | 'syncing' | 'failed';
 export interface CachedPaper {
   key: string; // examId (unique)
   id: number; // server bigint id OR negative local temp id while unsynced
+  localId?: number; // original negative local id preserved after server sync promotion
   clientId: string;
   examId: string;
   title: string;
@@ -46,6 +47,7 @@ export interface CachedPaper {
 export interface CachedAttempt {
   key: string; // clientId (UUID) — idempotent key
   id: number; // server bigint id OR negative local temp id while unsynced
+  localId?: number; // original negative local id preserved after server sync promotion
   clientId: string;
   paperId: number;
   paperExamId: string;
@@ -147,9 +149,27 @@ export function generateClientId(): string {
   });
 }
 
-/** Deterministic negative integer ID for offline-created papers/attempts (never collides with Supabase bigint IDs). */
+/** Strictly negative integer ID for offline-created papers/attempts (never collides with Supabase bigint IDs or 0). */
 export function makeLocalTempId(): number {
-  return -(Math.floor(Date.now() % 1_000_000_000) * 100 + Math.floor(Math.random() * 100));
+  const base = Math.max(1, Math.floor(Date.now() % 1_000_000_000));
+  const rand = Math.floor(Math.random() * 100);
+  return -(base * 100 + rand);
+}
+
+// Lightweight in-memory fallback per store so private/blocked/quota-full IndexedDB never drops active exams.
+const memoryFallback = new Map<string, Map<string, any>>();
+
+function memStore(storeName: string): Map<string, any> {
+  let m = memoryFallback.get(storeName);
+  if (!m) {
+    m = new Map<string, any>();
+    memoryFallback.set(storeName, m);
+  }
+  return m;
+}
+
+function getRecordKey(value: any): string {
+  return String(value?.key ?? value?.queueId ?? '');
 }
 
 function openDb(): Promise<IDBDatabase | null> {
@@ -194,50 +214,68 @@ function openDb(): Promise<IDBDatabase | null> {
 async function idbGet<T>(storeName: string, key: string): Promise<T | null> {
   try {
     const db = await openDb();
-    if (!db) return null;
+    if (!db) return (memStore(storeName).get(key) as T) ?? null;
     return await new Promise<T | null>((resolve) => {
       const tx = db.transaction(storeName, 'readonly');
       const req = tx.objectStore(storeName).get(key);
-      req.onsuccess = () => resolve((req.result as T) ?? null);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => resolve((req.result as T) ?? (memStore(storeName).get(key) as T) ?? null);
+      req.onerror = () => resolve((memStore(storeName).get(key) as T) ?? null);
     });
   } catch {
-    return null;
+    return (memStore(storeName).get(key) as T) ?? null;
   }
 }
 
 async function idbGetAll<T>(storeName: string): Promise<T[]> {
+  const memEntries = Array.from(memStore(storeName).values()) as T[];
   try {
     const db = await openDb();
-    if (!db) return [];
+    if (!db) return memEntries;
     return await new Promise<T[]>((resolve) => {
       const tx = db.transaction(storeName, 'readonly');
       const req = tx.objectStore(storeName).getAll();
-      req.onsuccess = () => resolve(Array.isArray(req.result) ? (req.result as T[]) : []);
-      req.onerror = () => resolve([]);
+      req.onsuccess = () => {
+        const rows = Array.isArray(req.result) ? (req.result as T[]) : [];
+        if (memEntries.length === 0) {
+          resolve(rows);
+          return;
+        }
+        const byKey = new Map<string, T>();
+        for (const r of rows) byKey.set(getRecordKey(r), r);
+        for (const m of memEntries) byKey.set(getRecordKey(m), m);
+        resolve(Array.from(byKey.values()));
+      };
+      req.onerror = () => resolve(memEntries);
     });
   } catch {
-    return [];
+    return memEntries;
   }
 }
 
 async function idbPut<T>(storeName: string, value: T): Promise<void> {
+  const recKey = getRecordKey(value);
+  if (recKey) memStore(storeName).set(recKey, value);
   try {
     const db = await openDb();
     if (!db) return;
     await new Promise<void>((resolve) => {
       const tx = db.transaction(storeName, 'readwrite');
       tx.objectStore(storeName).put(value);
-      tx.oncomplete = () => resolve();
+      tx.oncomplete = () => {
+        // Remove in-memory copy once persisted to IndexedDB so deletions in other tabs stay authoritative
+        if (recKey) memStore(storeName).delete(recKey);
+        resolve();
+      };
       tx.onerror = () => resolve();
       tx.onabort = () => resolve();
     });
   } catch {
-    // graceful quota / storage failure
+    // graceful quota / storage failure (in-memory copy retained)
   }
 }
 
 async function idbDelete(storeName: string, key: string): Promise<void> {
+  memStore(storeName).delete(key);
   try {
     const db = await openDb();
     if (!db) return;
@@ -259,7 +297,7 @@ export const offlineDb = {
   getPaperByExamId: (examId: string) => idbGet<CachedPaper>(STORES.PAPERS, examId),
   async getPaperById(id: number): Promise<CachedPaper | null> {
     const all = await idbGetAll<CachedPaper>(STORES.PAPERS);
-    return all.find((p) => p.id === id) || null;
+    return all.find((p) => p.id === id || p.localId === id) || null;
   },
   putPaper: (paper: CachedPaper) => idbPut(STORES.PAPERS, paper),
   deletePaper: (examId: string) => idbDelete(STORES.PAPERS, examId),
@@ -297,7 +335,7 @@ export const offlineDb = {
   getAttemptByClientId: (clientId: string) => idbGet<CachedAttempt>(STORES.ATTEMPTS, clientId),
   async getAttemptById(attemptId: number): Promise<CachedAttempt | null> {
     const all = await idbGetAll<CachedAttempt>(STORES.ATTEMPTS);
-    return all.find((a) => a.id === attemptId) || null;
+    return all.find((a) => a.id === attemptId || a.localId === attemptId) || null;
   },
   putAttempt: (attempt: CachedAttempt) => idbPut(STORES.ATTEMPTS, attempt),
   deleteAttempt: (key: string) => idbDelete(STORES.ATTEMPTS, key),
@@ -321,4 +359,12 @@ export const offlineDb = {
   enqueueSyncItem: (item: SyncQueueItem) => idbPut(STORES.SYNC_QUEUE, item),
   updateSyncItem: (item: SyncQueueItem) => idbPut(STORES.SYNC_QUEUE, item),
   removeSyncItem: (queueId: string) => idbDelete(STORES.SYNC_QUEUE, queueId),
+  async removeSyncItemsMatching(predicate: (item: SyncQueueItem) => boolean): Promise<void> {
+    const items = await idbGetAll<SyncQueueItem>(STORES.SYNC_QUEUE);
+    for (const item of items) {
+      if (predicate(item)) {
+        await idbDelete(STORES.SYNC_QUEUE, item.queueId);
+      }
+    }
+  },
 };

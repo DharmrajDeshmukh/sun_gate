@@ -22,6 +22,7 @@ import {
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { isSharedMode } from '../lib/supabaseClient';
+import { forceReloadLatestApp } from '../lib/pwa';
 import { formatClock } from '../lib/format';
 import type { AttemptPayload, ExamQuestionItem, PaperSummary, QuestionStatus, SubmissionReason, ViolationLog } from '../types';
 import { MathMarkdown } from '../components/MathMarkdown';
@@ -109,6 +110,7 @@ export const ExamPage: React.FC = () => {
   const lastViolationAtRef = useRef(0);
   const proctorArmedRef = useRef(false);
   const suppressProctorRef = useRef(false);
+  const lobbyStartingRef = useRef(false);
 
   const MAX_WARNINGS = 2;
 
@@ -128,21 +130,29 @@ export const ExamPage: React.FC = () => {
     activeIdxRef.current = activeIndex;
   }, [activeIndex]);
 
-  // Load attempt (supports numeric attemptId OR paper examId auto-start)
+  // Load attempt (supports numeric attemptId — positive server ID or negative local ID — OR paper examId auto-start)
   useEffect(() => {
     let cancelled = false;
     async function load() {
       setLoading(true);
       setError(null);
+      setLobbyPaper(null);
+      setAutoSubmittedForViolation(false);
+      setSubmitting(false);
+      submittedRef.current = false;
+      lobbyStartingRef.current = false;
+      attemptIdRef.current = null;
       try {
-        if (!id) throw new Error('Missing exam identifier.');
-        let targetAttemptId = Number(id);
-        if (!/^-?\d+$/.test(id)) {
+        const trimmedId = (id || '').trim();
+        if (!trimmedId) throw new Error('Missing exam identifier.');
+        const isNumericId = /^-?\d+$/.test(trimmedId) && Number.isSafeInteger(Number(trimmedId));
+        let targetAttemptId = Number(trimmedId);
+        if (!isNumericId) {
           const [papers, timeRes] = await Promise.all([api.getPapers(), api.getServerTime()]);
           const offset = timeRes.ms - Date.now();
           setServerOffsetMs(offset);
-          const matched = papers.find((p) => p.examId === id);
-          if (!matched) throw new Error(`Paper "${id}" not found.`);
+          const matched = papers.find((p) => p.examId === trimmedId);
+          if (!matched) throw new Error(`Paper "${trimmedId}" not found.`);
           if (
             matched.isScheduled &&
             matched.scheduledStartAt &&
@@ -225,6 +235,12 @@ export const ExamPage: React.FC = () => {
             }
             if (typeof parsed.remainingSeconds === 'number' && parsed.remainingSeconds < data.remainingSeconds) {
               data.remainingSeconds = parsed.remainingSeconds;
+            }
+            if (typeof parsed.elapsedSeconds === 'number' && parsed.elapsedSeconds > (data.elapsedSeconds || 0)) {
+              data.elapsedSeconds = parsed.elapsedSeconds;
+            }
+            if (typeof parsed.currentQuestionIndex === 'number' && parsed.currentQuestionIndex >= 0) {
+              data.currentQuestionIndex = parsed.currentQuestionIndex;
             }
           }
         } catch {
@@ -661,10 +677,11 @@ export const ExamPage: React.FC = () => {
 
   const handleSaveAndNext = () => {
     if (!currentQuestion) return;
-    const cur = responses[currentQuestion.key] || { status: 'not_answered', response: '', timeSpent: 0 };
+    const latest = responsesRef.current;
+    const cur = latest[currentQuestion.key] || { status: 'not_answered', response: '', timeSpent: 0 };
     const hasVal = String(cur.response || '').trim() !== '';
     const updated: ResponseMap = {
-      ...responses,
+      ...latest,
       [currentQuestion.key]: {
         ...cur,
         status: hasVal ? 'answered' : 'not_answered',
@@ -675,10 +692,11 @@ export const ExamPage: React.FC = () => {
 
   const handleMarkForReviewAndNext = () => {
     if (!currentQuestion) return;
-    const cur = responses[currentQuestion.key] || { status: 'not_answered', response: '', timeSpent: 0 };
+    const latest = responsesRef.current;
+    const cur = latest[currentQuestion.key] || { status: 'not_answered', response: '', timeSpent: 0 };
     const hasVal = String(cur.response || '').trim() !== '';
     const updated: ResponseMap = {
-      ...responses,
+      ...latest,
       [currentQuestion.key]: {
         ...cur,
         status: hasVal ? 'answered_marked' : 'marked',
@@ -689,9 +707,10 @@ export const ExamPage: React.FC = () => {
 
   const handleClearResponse = () => {
     if (!currentQuestion) return;
-    const cur = responses[currentQuestion.key] || { status: 'not_answered', response: '', timeSpent: 0 };
+    const latest = responsesRef.current;
+    const cur = latest[currentQuestion.key] || { status: 'not_answered', response: '', timeSpent: 0 };
     const updated: ResponseMap = {
-      ...responses,
+      ...latest,
       [currentQuestion.key]: {
         ...cur,
         response: '',
@@ -700,7 +719,7 @@ export const ExamPage: React.FC = () => {
     };
     responsesRef.current = updated;
     setResponses(updated);
-    persistProgress(updated, activeIndex);
+    persistProgress(updated, activeIdxRef.current);
   };
 
   const handlePrevious = () => {
@@ -738,7 +757,10 @@ export const ExamPage: React.FC = () => {
           paper={lobbyPaper}
           serverOffsetMs={serverOffsetMs}
           onUnlockedStart={() => {
+            if (lobbyStartingRef.current) return;
             requireStudent(async () => {
+              if (lobbyStartingRef.current) return;
+              lobbyStartingRef.current = true;
               try {
                 const started = await api.startAttempt({
                   paperId: lobbyPaper.id,
@@ -748,6 +770,7 @@ export const ExamPage: React.FC = () => {
                 });
                 navigate(`/exam/${started.attemptId}`, { replace: true });
               } catch (err: any) {
+                lobbyStartingRef.current = false;
                 alert(err.message || 'Exam could not start yet.');
               }
             });
@@ -759,18 +782,31 @@ export const ExamPage: React.FC = () => {
 
   if (error || !attempt || !currentQuestion) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#f4f6f9] p-4">
-        <div className="bg-white rounded-xl border border-red-200 shadow-sm p-6 max-w-md w-full text-center space-y-4">
-          <AlertTriangle className="w-10 h-10 text-red-500 mx-auto" />
-          <h2 className="text-lg font-bold text-slate-900">Unable to load exam</h2>
-          <p className="text-sm text-slate-600">{error || 'Exam payload was empty.'}</p>
-          <button
-            type="button"
-            onClick={() => navigate('/library')}
-            className="px-4 py-2 rounded-lg bg-[#1e3a5f] text-white text-sm font-semibold hover:bg-[#162d4b]"
-          >
-            Back to Paper Library
-          </button>
+      <div className="min-h-screen flex items-center justify-center bg-[#f8fafc] p-4">
+        <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-6 max-w-md w-full text-center space-y-4">
+          <div className="w-12 h-12 rounded-full bg-red-50 text-red-500 flex items-center justify-center mx-auto">
+            <AlertTriangle className="w-6 h-6" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-semibold text-slate-900">Unable to load exam</h2>
+            <p className="text-sm text-slate-600 leading-relaxed">{error || 'Exam payload was empty.'}</p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => navigate('/library')}
+              className="px-4 py-2 rounded-lg bg-[#1e3a5f] text-white text-sm font-medium hover:bg-[#162d4b] transition"
+            >
+              Back to Paper Library
+            </button>
+            <button
+              type="button"
+              onClick={() => forceReloadLatestApp()}
+              className="px-4 py-2 rounded-lg border border-slate-200 bg-white text-slate-700 text-sm font-medium hover:bg-slate-50 transition"
+            >
+              Reload Latest Version
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -1634,8 +1670,18 @@ export const ExamPage: React.FC = () => {
             </div>
             <div className="p-5 overflow-y-auto space-y-4">
               <p className="text-sm text-slate-600">
-                Please review your attempt summary below before final submission. Time remaining:{' '}
-                <strong className="font-mono tabular-nums text-slate-900">{formatClock(remainingSeconds)}</strong>.
+                Please review your attempt summary below before final submission.{' '}
+                {attempt.isTimed ? (
+                  <>
+                    Time remaining:{' '}
+                    <strong className="font-mono tabular-nums text-slate-900">{formatClock(remainingSeconds)}</strong>.
+                  </>
+                ) : (
+                  <>
+                    Elapsed time:{' '}
+                    <strong className="font-mono tabular-nums text-slate-900">{formatClock(elapsedSeconds)}</strong>.
+                  </>
+                )}
               </p>
               <div className="overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-xs sm:text-sm">

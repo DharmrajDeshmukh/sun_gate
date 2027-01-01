@@ -44,12 +44,21 @@ export const ReviewPage: React.FC = () => {
       setLoading(true);
       setError(null);
       try {
-        const res = await api.getReview(Number(attemptId));
+        const trimmed = (attemptId || '').trim();
+        if (!/^-?\d+$/.test(trimmed) || !Number.isSafeInteger(Number(trimmed))) {
+          throw new Error(`Invalid attempt ID "${trimmed}".`);
+        }
+        const numericId = Number(trimmed);
+        const res = await api.getReview(numericId);
         if (cancelled) return;
         setData(res);
+        // If background sync promoted a negative local ID to a positive server ID, normalize URL cleanly
+        if (res.attempt.id !== numericId && res.attempt.id > 0) {
+          navigate(`/review/${res.attempt.id}`, { replace: true });
+        }
         const papers = await api.getPapers();
         if (!cancelled) {
-          setPaperObj(papers.find((p) => p.id === res.attempt.paperId) || null);
+          setPaperObj(papers.find((p) => p.id === res.attempt.paperId || p.examId === res.attempt.examId) || null);
         }
       } catch (err: any) {
         if (!cancelled) setError(err.message || 'Failed to load review report.');
@@ -61,7 +70,7 @@ export const ReviewPage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [attemptId, user?.regNo]);
+  }, [attemptId, user?.regNo, navigate]);
 
   const filteredItems = useMemo(() => {
     if (!data) return [];

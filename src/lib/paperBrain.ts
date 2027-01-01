@@ -570,70 +570,73 @@ export function evaluateAttemptClient(
   const qMap = new Map(questions.map((q) => [q.id, q]));
   let rawScore = 0, maxScore = 0, correctCount = 0, wrongCount = 0, unattemptedCount = 0, negativeMarksLost = 0, totalTimeSeconds = 0;
 
-  const perQuestion = orderEntries.map((entry) => {
-    const q = qMap.get(entry.originalQuestionId)!;
-    maxScore += Number(q.marks || 0);
-    const st = responsesByOrigId[q.id] || { status: 'not_visited' as QuestionStatus, response: '', timeSpent: 0 };
-    const counted = (st.status === 'answered' || st.status === 'answered_marked') && String(st.response || '').trim() !== '';
-    const officialDisplay = remapOrigToDisplay(q.answer, q.type, entry.optionMap);
-    const timeSpent = Math.max(0, Number(st.timeSpent || 0));
-    totalTimeSeconds += timeSpent;
+  const perQuestion = orderEntries
+    .map((entry) => {
+      const q = qMap.get(entry.originalQuestionId);
+      if (!q) return null;
+      maxScore += Number(q.marks || 0);
+      const st = responsesByOrigId[q.id] || { status: 'not_visited' as QuestionStatus, response: '', timeSpent: 0 };
+      const counted = (st.status === 'answered' || st.status === 'answered_marked') && String(st.response || '').trim() !== '';
+      const officialDisplay = remapOrigToDisplay(q.answer, q.type, entry.optionMap);
+      const timeSpent = Math.max(0, Number(st.timeSpent || 0));
+      totalTimeSeconds += timeSpent;
 
-    let result: 'correct' | 'wrong' | 'unattempted' = 'unattempted';
-    let marksAwarded = 0;
-    let negativeLost = 0;
-    let userOrig = '';
+      let result: 'correct' | 'wrong' | 'unattempted' = 'unattempted';
+      let marksAwarded = 0;
+      let negativeLost = 0;
+      let userOrig = '';
 
-    if (counted) {
-      let isCorrect = false;
-      if (q.type === 'MCQ') {
-        userOrig = remapDisplayToOrig(st.response, 'MCQ', entry.optionMap);
-        isCorrect = userOrig.toUpperCase() === q.answer.trim().toUpperCase();
-      } else if (q.type === 'MSQ') {
-        userOrig = remapDisplayToOrig(st.response, 'MSQ', entry.optionMap);
-        const uSet = [...new Set(userOrig.toUpperCase().split(/[\s,;|]+/).filter(Boolean))].sort();
-        const aSet = [...new Set(q.answer.toUpperCase().split(/[\s,;|]+/).filter(Boolean))].sort();
-        isCorrect = uSet.length === aSet.length && uSet.every((v, i) => v === aSet[i]);
-      } else {
-        userOrig = String(st.response).trim();
-        const num = Number(userOrig);
-        const rng = parseNatRange(q.answer, q.tolerance);
-        isCorrect = userOrig !== '' && Number.isFinite(num) && rng.valid && num >= rng.min - EPS && num <= rng.max + EPS;
-      }
-
-      if (isCorrect) {
-        result = 'correct';
-        marksAwarded = q.marks;
-        correctCount++;
-      } else {
-        result = 'wrong';
-        wrongCount++;
+      if (counted) {
+        let isCorrect = false;
         if (q.type === 'MCQ') {
-          marksAwarded = -(q.marks / 3);
-          negativeLost = q.marks / 3;
+          userOrig = remapDisplayToOrig(st.response, 'MCQ', entry.optionMap);
+          isCorrect = userOrig.toUpperCase() === q.answer.trim().toUpperCase();
+        } else if (q.type === 'MSQ') {
+          userOrig = remapDisplayToOrig(st.response, 'MSQ', entry.optionMap);
+          const uSet = [...new Set(userOrig.toUpperCase().split(/[\s,;|]+/).filter(Boolean))].sort();
+          const aSet = [...new Set(q.answer.toUpperCase().split(/[\s,;|]+/).filter(Boolean))].sort();
+          isCorrect = uSet.length === aSet.length && uSet.every((v, i) => v === aSet[i]);
+        } else {
+          userOrig = String(st.response).trim();
+          const num = Number(userOrig);
+          const rng = parseNatRange(q.answer, q.tolerance);
+          isCorrect = userOrig !== '' && Number.isFinite(num) && rng.valid && num >= rng.min - EPS && num <= rng.max + EPS;
         }
+
+        if (isCorrect) {
+          result = 'correct';
+          marksAwarded = q.marks;
+          correctCount++;
+        } else {
+          result = 'wrong';
+          wrongCount++;
+          if (q.type === 'MCQ') {
+            marksAwarded = -(q.marks / 3);
+            negativeLost = q.marks / 3;
+          }
+        }
+      } else {
+        unattemptedCount++;
       }
-    } else {
-      unattemptedCount++;
-    }
 
-    rawScore += marksAwarded;
-    negativeMarksLost += negativeLost;
+      rawScore += marksAwarded;
+      negativeMarksLost += negativeLost;
 
-    return {
-      originalQuestionId: q.id,
-      result,
-      counted,
-      marksAwarded,
-      negativeLost,
-      userAnswerDisplay: st.response ? String(st.response).trim() : '',
-      userAnswerOriginal: userOrig,
-      officialAnswerDisplay: officialDisplay,
-      officialAnswerOriginal: q.answer,
-      status: st.status,
-      timeSpent,
-    };
-  });
+      return {
+        originalQuestionId: q.id,
+        result,
+        counted,
+        marksAwarded,
+        negativeLost,
+        userAnswerDisplay: st.response ? String(st.response).trim() : '',
+        userAnswerOriginal: userOrig,
+        officialAnswerDisplay: officialDisplay,
+        officialAnswerOriginal: q.answer,
+        status: st.status,
+        timeSpent,
+      };
+    })
+    .filter((item): item is NonNullable<typeof item> => item !== null);
 
   const attemptedCount = correctCount + wrongCount;
   const scorePercent = maxScore > 0 ? (rawScore / maxScore) * 100 : 0;

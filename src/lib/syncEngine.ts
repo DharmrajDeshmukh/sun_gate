@@ -202,10 +202,16 @@ async function pushQueueItem(item: SyncQueueItem): Promise<void> {
       if (qRes.error) throw qRes.error;
     }
 
-    // Update local paper cache with canonical serverPaperId and mark synced
+    // Update local paper cache with canonical serverPaperId while preserving original localId
     const cached = await offlineDb.getPaperByExamId(p.examId);
     if (cached) {
-      await offlineDb.putPaper({ ...cached, id: serverPaperId, syncStatus: 'synced', updatedAt: Date.now() });
+      await offlineDb.putPaper({
+        ...cached,
+        id: serverPaperId,
+        localId: cached.localId ?? (cached.id < 0 ? cached.id : undefined),
+        syncStatus: 'synced',
+        updatedAt: Date.now(),
+      });
     }
     return;
   }
@@ -215,7 +221,7 @@ async function pushQueueItem(item: SyncQueueItem): Promise<void> {
 
     // Resolve canonical server paper_id (in case paper was created offline too!)
     let serverPaperId = Number(a.paperId);
-    if (serverPaperId < 0 || !Number.isFinite(serverPaperId)) {
+    if (serverPaperId <= 0 || !Number.isFinite(serverPaperId)) {
       const pRes = await withTimeout(
         supabase.from('papers').select('id').eq('exam_id', a.paperExamId).maybeSingle(),
       );
@@ -293,6 +299,7 @@ async function pushQueueItem(item: SyncQueueItem): Promise<void> {
       await offlineDb.putAttempt({
         ...cachedAttempt,
         id: serverAttemptId,
+        localId: cachedAttempt.localId ?? (cachedAttempt.id < 0 ? cachedAttempt.id : undefined),
         paperId: serverPaperId,
         syncStatus: 'synced',
         updatedAt: Date.now(),
