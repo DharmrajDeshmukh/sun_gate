@@ -1,22 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   BarChart3,
   BookOpen,
   Cloud,
+  CloudOff,
   Database,
   FilePlus2,
   Menu,
+  Play,
+  RefreshCw,
   Repeat,
   Sun,
   UserPlus,
   Users,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { configWarning } from '../lib/supabaseClient';
 import { api } from '../lib/api';
+import { offlineDb, type ActiveExamSnapshot } from '../lib/offlineDb';
+import { runSync, subscribeSyncStatus, type SyncSnapshot } from '../lib/syncEngine';
+import { applySwUpdate, subscribeSwUpdate } from '../lib/pwa';
 import type { MemberProfile } from '../types';
 
 interface AppShellProps {
@@ -25,10 +32,42 @@ interface AppShellProps {
 
 export const AppShell: React.FC<AppShellProps> = ({ children }) => {
   const { user, isSharedMode, openIdentityModal } = useAuth();
+  const navigate = useNavigate();
   const [members, setMembers] = useState<MemberProfile[]>([]);
   const [membersOpen, setMembersOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [syncSnap, setSyncSnap] = useState<SyncSnapshot>({
+    state: typeof navigator !== 'undefined' && navigator.onLine ? 'online' : 'offline',
+    pendingCount: 0,
+    failedCount: 0,
+    lastSyncedAt: null,
+    lastError: null,
+  });
+  const [interruptedExam, setInterruptedExam] = useState<ActiveExamSnapshot | null>(null);
+  const [swUpdateReady, setSwUpdateReady] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => subscribeSyncStatus(setSyncSnap), []);
+  useEffect(() => subscribeSwUpdate(setSwUpdateReady), []);
+
+  // Detect interrupted in-progress exam (crash / battery dead / tab closed mid-exam)
+  useEffect(() => {
+    let active = true;
+    offlineDb.getAllActiveExams().then((all) => {
+      if (!active || all.length === 0) {
+        if (active) setInterruptedExam(null);
+        return;
+      }
+      const mine = user
+        ? all.filter((s) => s.studentRegNo === user.regNo)
+        : all;
+      const latest = (mine.length > 0 ? mine : all).sort((a, b) => b.savedAt - a.savedAt)[0] || null;
+      setInterruptedExam(latest);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.regNo]);
 
   useEffect(() => {
     let active = true;
@@ -115,6 +154,45 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
           {/* Desktop right controls (unchanged) */}
           <div className="hidden md:flex items-center gap-2 shrink-0">
+            {/* Subtle Offline / Sync Status Pill */}
+            {isSharedMode && (syncSnap.state === 'offline' || syncSnap.state === 'syncing' || syncSnap.pendingCount > 0 || syncSnap.failedCount > 0) && (
+              <button
+                type="button"
+                onClick={() => runSync(true)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border transition ${
+                  syncSnap.failedCount > 0
+                    ? 'bg-red-500/25 border-red-300/60 text-red-100 hover:bg-red-500/35'
+                    : syncSnap.state === 'offline'
+                      ? 'bg-amber-500/25 border-amber-300/60 text-amber-100'
+                      : 'bg-sky-400/20 border-sky-300/50 text-sky-100 hover:bg-sky-400/30'
+                }`}
+                title={
+                  syncSnap.lastError
+                    ? `Sync issue: ${syncSnap.lastError} (click to retry)`
+                    : syncSnap.pendingCount > 0
+                      ? 'Pending offline items — click to retry sync'
+                      : 'You are offline — cached data available'
+                }
+              >
+                {syncSnap.state === 'syncing' ? (
+                  <RefreshCw className="w-3 h-3 animate-spin" />
+                ) : syncSnap.state === 'offline' ? (
+                  <CloudOff className="w-3 h-3" />
+                ) : (
+                  <RefreshCw className="w-3 h-3" />
+                )}
+                <span>
+                  {syncSnap.state === 'syncing'
+                    ? 'Syncing...'
+                    : syncSnap.failedCount > 0
+                      ? `Retry Sync (${syncSnap.failedCount})`
+                      : syncSnap.pendingCount > 0
+                        ? `Sync (${syncSnap.pendingCount})`
+                        : 'Offline'}
+                </span>
+              </button>
+            )}
+
             <span
               className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
                 isSharedMode
@@ -226,6 +304,17 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
 
           {/* Mobile compact controls (< md) */}
           <div className="flex md:hidden items-center gap-1.5 shrink-0">
+            {isSharedMode && (syncSnap.state === 'offline' || syncSnap.pendingCount > 0 || syncSnap.failedCount > 0) && (
+              <button
+                type="button"
+                onClick={() => runSync(true)}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-amber-500/25 border border-amber-300/60 text-[10px] font-bold text-amber-100"
+                title="Offline / Sync status"
+              >
+                {syncSnap.state === 'offline' ? <WifiOff className="w-3 h-3" /> : <RefreshCw className="w-3 h-3" />}
+                {syncSnap.pendingCount + syncSnap.failedCount > 0 ? syncSnap.pendingCount + syncSnap.failedCount : ''}
+              </button>
+            )}
             <span className="inline-flex items-center gap-1 px-2 py-1 rounded-full bg-white/10 border border-white/20 text-[11px] font-semibold text-white">
               <Users className="w-3 h-3 text-amber-300" />
               {members.length}
@@ -363,6 +452,58 @@ export const AppShell: React.FC<AppShellProps> = ({ children }) => {
             <div>
               <strong>Supabase Configuration Needed:</strong> {configWarning}{' '}
               Check your Vercel Environment Variables or <code className="px-1 py-0.5 rounded bg-amber-100 font-mono text-xs">.env</code> file.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Safe Service Worker Update Toast (never auto-reloads during exams) */}
+      {swUpdateReady && (
+        <div className="bg-sky-50 border-b border-sky-200 text-sky-950 px-4 py-2">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span>A new version of <strong>sun_gate</strong> is ready to use offline.</span>
+            <button
+              type="button"
+              onClick={applySwUpdate}
+              className="px-3 py-1 rounded bg-[#1e3a5f] text-white font-semibold hover:bg-[#162d4b]"
+            >
+              Update Now
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Resume Interrupted Exam Banner (crash / shutdown / battery dead recovery) */}
+      {interruptedExam && (
+        <div className="bg-indigo-50 border-b border-indigo-200 text-indigo-950 px-4 py-2.5">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span>
+                <strong>Resume Interrupted Exam:</strong>{' '}
+                <code className="font-mono font-semibold">{interruptedExam.paperExamId}</code> for{' '}
+                <strong>{interruptedExam.studentName}</strong> ({interruptedExam.studentRegNo}) was saved locally.
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => navigate(`/exam/${interruptedExam.attemptId}`)}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-lg bg-[#1e3a5f] hover:bg-[#162d4b] text-white text-xs font-bold"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                Resume
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await offlineDb.deleteActiveExam(interruptedExam.attemptId);
+                  setInterruptedExam(null);
+                }}
+                className="px-2 py-1 rounded text-xs text-slate-500 hover:bg-indigo-100"
+              >
+                Dismiss
+              </button>
             </div>
           </div>
         </div>

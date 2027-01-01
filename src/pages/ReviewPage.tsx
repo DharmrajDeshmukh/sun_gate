@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  CloudOff,
   MinusCircle,
   RotateCcw,
   ShieldAlert,
@@ -168,6 +169,12 @@ export const ReviewPage: React.FC = () => {
                     <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-900 font-bold">
                       <Clock className="w-3.5 h-3.5" />
                       Auto-submitted (Time Up)
+                    </span>
+                  )}
+                  {data.attempt.syncStatus === 'pending' && (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-400/20 text-amber-200 border border-amber-300/50 font-bold">
+                      <CloudOff className="w-3.5 h-3.5" />
+                      Saved Offline — will sync automatically when online
                     </span>
                   )}
                 </div>

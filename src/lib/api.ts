@@ -89,6 +89,14 @@ export const api = {
       ? supabaseService.getLeaderboard(paperId)
       : request<LeaderboardEntry[]>(`/api/papers/${paperId}/leaderboard`),
 
+  getLeaderboardWithMeta: async (
+    paperId: number,
+  ): Promise<{ entries: LeaderboardEntry[]; cached: boolean; updatedAt: number | null }> => {
+    if (isSharedMode) return supabaseService.getLeaderboardWithMeta(paperId);
+    const entries = await request<LeaderboardEntry[]>(`/api/papers/${paperId}/leaderboard`);
+    return { entries, cached: false, updatedAt: Date.now() };
+  },
+
   startAttempt: (params: {
     paperId: number;
     shuffleOptions?: boolean;

@@ -16,6 +16,8 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, exa
   const currentRegNo = user ? normalizeRegNo(user.regNo) : '';
 
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
+  const [isCached, setIsCached] = useState(false);
+  const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -24,9 +26,13 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, exa
     setLoading(true);
     setError(null);
     api
-      .getLeaderboard(paperId)
+      .getLeaderboardWithMeta(paperId)
       .then((res) => {
-        if (!cancelled) setEntries(res);
+        if (!cancelled) {
+          setEntries(res.entries);
+          setIsCached(res.cached);
+          setUpdatedAt(res.updatedAt);
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(err.message || 'Failed to load leaderboard.');
@@ -63,12 +69,19 @@ export const LeaderboardPanel: React.FC<LeaderboardPanelProps> = ({ paperId, exa
 
   return (
     <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-      <div className="px-5 py-3.5 bg-gradient-to-r from-[#1e3a5f] to-[#2a6bb5] text-white flex items-center justify-between">
+      <div className="px-5 py-3.5 bg-gradient-to-r from-[#1e3a5f] to-[#2a6bb5] text-white flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 font-bold text-sm">
           <Trophy className="w-4 h-4 text-amber-300" />
           <span>Shared Rank Leaderboard {examId ? `— ${examId}` : ''}</span>
         </div>
-        <span className="text-xs text-sky-100">{entries.length} ranked</span>
+        <div className="flex items-center gap-2 text-xs text-sky-100">
+          {isCached && updatedAt && (
+            <span className="px-2 py-0.5 rounded bg-white/15 text-amber-200 text-[10px] font-semibold">
+              Cached · last updated {new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </span>
+          )}
+          <span>{entries.length} ranked</span>
+        </div>
       </div>
 
       <div className="overflow-x-auto -mx-2 px-2">

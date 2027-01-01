@@ -16,6 +16,7 @@ import {
   Send,
   ShieldAlert,
   User,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
@@ -81,6 +82,20 @@ export const ExamPage: React.FC = () => {
   });
   const [autoSubmittedForViolation, setAutoSubmittedForViolation] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isOffline, setIsOffline] = useState(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOffline(false);
+    const onOffline = () => setIsOffline(true);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   const responsesRef = useRef<ResponseMap>({});
   const remainingRef = useRef(0);
@@ -345,12 +360,12 @@ export const ExamPage: React.FC = () => {
     }
   }, [attempt, remainingSeconds, fiveMinAlerted, handleFinalSubmit]);
 
-  // Periodic DB autosave every 10 seconds
+  // Periodic IndexedDB / DB autosave every 5 seconds
   useEffect(() => {
     if (!attempt) return;
     const autosave = window.setInterval(() => {
       persistProgress();
-    }, 10000);
+    }, 5000);
     return () => window.clearInterval(autosave);
   }, [attempt, persistProgress]);
 
@@ -592,6 +607,7 @@ export const ExamPage: React.FC = () => {
         },
       };
       responsesRef.current = updated;
+      persistProgress(updated, activeIdxRef.current);
       return updated;
     });
   };
@@ -889,6 +905,14 @@ export const ExamPage: React.FC = () => {
           )}
         </div>
       </header>
+
+      {/* Subtle Offline Toast inside Exam (NEVER triggers anti-cheat warnings) */}
+      {isOffline && (
+        <div className="bg-slate-800 text-amber-200 text-[11px] font-semibold px-3 py-1 flex items-center justify-center gap-1.5 shrink-0 border-b border-slate-700">
+          <WifiOff className="w-3.5 h-3.5" />
+          <span>Offline · Answers saved locally (will auto-sync when online)</span>
+        </div>
+      )}
 
       {/* Strict Mode fullscreen prompt banner (if browser blocked auto-fullscreen) */}
       {attempt.strictMode && !isFullscreen && (

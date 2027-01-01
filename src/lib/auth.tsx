@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useRef, useState } from 
 import { isSharedMode } from './supabaseClient';
 import { clearStoredStudent, getStoredStudent, saveStoredStudent } from './studentStorage';
 import { supabaseService } from './supabaseService';
+import { offlineDb } from './offlineDb';
 import { StudentIdentityModal } from '../components/StudentIdentityModal';
 import type { UserProfile } from '../types';
 
@@ -23,8 +24,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setStudent = useCallback(async (displayName: string, regNo: string): Promise<UserProfile> => {
     const saved = saveStoredStudent(displayName, regNo);
+    await offlineDb.putCachedStudent(saved);
     if (isSharedMode) {
-      await supabaseService.upsertStudent(saved);
+      try {
+        await supabaseService.upsertStudent(saved);
+      } catch {
+        // Offline-first: student already cached & queued in sync_queue
+      }
     }
     setUser(saved);
     return saved;

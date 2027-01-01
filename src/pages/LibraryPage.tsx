@@ -158,7 +158,16 @@ export const LibraryPage: React.FC = () => {
 
         {!loading && papers.length === 0 && (
           <div className="bg-white rounded-xl border border-slate-200 p-10 text-center space-y-3">
-            <p className="text-slate-600 text-sm">No Sunday papers found in your library.</p>
+            {typeof navigator !== 'undefined' && !navigator.onLine ? (
+              <>
+                <p className="text-slate-800 font-semibold text-sm">You are currently offline</p>
+                <p className="text-slate-500 text-xs max-w-sm mx-auto">
+                  Connect once to download papers for offline use. After that, you can open sun_gate and take exams anytime with Wi-Fi off.
+                </p>
+              </>
+            ) : (
+              <p className="text-slate-600 text-sm">No Sunday papers found in your library.</p>
+            )}
             <Link
               to="/import"
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1e3a5f] text-white text-sm font-semibold"
@@ -206,6 +215,11 @@ export const LibraryPage: React.FC = () => {
                             {p.isScheduled && (
                               <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-indigo-100 text-indigo-800">
                                 Scheduled
+                              </span>
+                            )}
+                            {p.syncStatus === 'pending' && (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                Pending sync
                               </span>
                             )}
                           </div>

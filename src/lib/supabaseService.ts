@@ -1,6 +1,14 @@
 import { supabase } from './supabaseClient';
 import { getStoredStudent, normalizeRegNo } from './studentStorage';
 import {
+  generateClientId,
+  makeLocalTempId,
+  offlineDb,
+  type CachedAttempt,
+  type CachedPaper,
+} from './offlineDb';
+import { enqueueSync, isNetworkError, runSync, withTimeout } from './syncEngine';
+import {
   buildAttemptOrderClient,
   detectDuplicatesClient,
   evaluateAttemptClient,
@@ -53,44 +61,235 @@ function hydrateSbQuestion(r: any): ParsedQuestionPreview {
   };
 }
 
+function buildAnalyticsFromAttempts(
+  attempts: CachedAttempt[],
+  papersByExamId: Map<string, CachedPaper>,
+  papersById: Map<number, CachedPaper>,
+): AnalyticsPayload {
+  const completed = attempts
+    .filter((a) => a.status === 'completed')
+    .sort((a, b) => Date.parse(a.submittedAt || '') - Date.parse(b.submittedAt || ''));
+
+  let bestScorePercent = 0, bestScoreRaw = 0, bestScoreMax = 0, bestExamId: string | null = null;
+  let totalCorrect = 0, totalWrong = 0, totalUnattempted = 0, totalNegLost = 0, totalTimeSec = 0, totalQAll = 0;
+
+  const topicAgg = new Map<string, any>();
+  const typeAgg = new Map<string, any>(
+    ['MCQ', 'MSQ', 'NAT'].map((t) => [
+      t,
+      { type: t, total: 0, attempted: 0, correct: 0, wrong: 0, marksEarned: 0, marksPossible: 0, timeTotal: 0 },
+    ]),
+  );
+  const scatter: AnalyticsPayload['speedAccuracyPoints'] = [];
+
+  const history = completed.map((a, idx) => {
+    const p = papersByExamId.get(a.paperExamId) || papersById.get(a.paperId);
+    const qs = p?.questions || [];
+    const totalQ = p?.totalQuestions || a.orderEntries.length || 0;
+
+    totalCorrect += a.correctCount || 0;
+    totalWrong += a.wrongCount || 0;
+    totalUnattempted += a.unattemptedCount || 0;
+    totalNegLost += Number(a.negativeMarksLost || 0);
+    totalTimeSec += a.totalTimeSeconds || 0;
+    totalQAll += totalQ;
+
+    if ((a.scorePercent ?? -999) >= bestScorePercent || idx === 0) {
+      bestScorePercent = Number(a.scorePercent ?? 0);
+      bestScoreRaw = Number(a.rawScore ?? 0);
+      bestScoreMax = Number(a.maxScore ?? 0);
+      bestExamId = p?.examId || a.paperExamId || null;
+    }
+
+    if (qs.length > 0 && a.orderEntries.length > 0) {
+      const evaluated = evaluateAttemptClient(qs, a.orderEntries, a.responses || {});
+      const qMap = new Map(qs.map((q) => [q.id, q]));
+      for (const pq of evaluated.perQuestion) {
+        const q = qMap.get(pq.originalQuestionId);
+        if (!q) continue;
+        const tp = topicAgg.get(q.topic) || {
+          topic: q.topic, total: 0, attempted: 0, correct: 0, wrong: 0, marksEarned: 0, marksPossible: 0, timeTotal: 0,
+        };
+        const ty = typeAgg.get(q.type);
+        tp.total++; tp.marksPossible += q.marks; tp.timeTotal += pq.timeSpent;
+        if (ty) { ty.total++; ty.marksPossible += q.marks; ty.timeTotal += pq.timeSpent; }
+        if (pq.result !== 'unattempted') {
+          tp.attempted++; tp.marksEarned += pq.marksAwarded;
+          if (ty) { ty.attempted++; ty.marksEarned += pq.marksAwarded; }
+          if (pq.result === 'correct') { tp.correct++; if (ty) ty.correct++; }
+          else { tp.wrong++; if (ty) ty.wrong++; }
+          scatter.push({
+            attemptId: a.id,
+            examId: p?.examId || a.paperExamId,
+            questionId: q.id,
+            topic: q.topic,
+            type: q.type,
+            difficulty: q.difficulty,
+            marks: q.marks,
+            timeSpent: pq.timeSpent,
+            result: pq.result === 'correct' ? 'Correct' : 'Wrong',
+            outcomeScore: pq.result === 'correct' ? 1 : 0,
+          });
+        }
+        topicAgg.set(q.topic, tp);
+      }
+    }
+
+    const sd = String(p?.sundayDate || '');
+    const examId = p?.examId || a.paperExamId;
+    return {
+      attemptId: a.id,
+      paperId: p?.id ?? a.paperId,
+      examId,
+      sundayDate: sd,
+      label: `${sd.slice(5)} (${examId.replace(/^SUN_/, '')})`,
+      targetExam: p?.targetExam || 'GATE DA',
+      syllabus: p?.syllabus || '',
+      submittedAt: a.submittedAt || '',
+      shuffleSeed: a.shuffleSeed,
+      shuffleOptions: a.shuffleOptions,
+      submissionReason: a.submissionReason,
+      violationCount: a.violationCount,
+      syncStatus: a.syncStatus,
+      rawScore: a.rawScore,
+      maxScore: a.maxScore,
+      scorePercent: a.scorePercent,
+      accuracyPercent: a.accuracyPercent,
+      attemptRatePercent: a.attemptRatePercent,
+      correctCount: a.correctCount,
+      wrongCount: a.wrongCount,
+      unattemptedCount: a.unattemptedCount,
+      negativeMarksLost: a.negativeMarksLost,
+      totalTimeSeconds: a.totalTimeSeconds,
+      totalQuestions: totalQ,
+    };
+  });
+
+  const totalTests = history.length;
+  const avgScorePercent = totalTests > 0 ? history.reduce((acc, h) => acc + h.scorePercent, 0) / totalTests : 0;
+  const attemptedAll = totalCorrect + totalWrong;
+
+  let slope = 0, intercept = 0;
+  if (totalTests >= 2) {
+    const sumX = (totalTests * (totalTests - 1)) / 2;
+    const sumY = history.reduce((acc, h) => acc + h.scorePercent, 0);
+    const sumXY = history.reduce((acc, h, i) => acc + i * h.scorePercent, 0);
+    const sumX2 = history.reduce((acc, _h, i) => acc + i * i, 0);
+    const d = totalTests * sumX2 - sumX * sumX;
+    if (d !== 0) {
+      slope = (totalTests * sumXY - sumX * sumY) / d;
+      intercept = (sumY - slope * sumX) / totalTests;
+    }
+  } else if (totalTests === 1) {
+    intercept = history[0].scorePercent;
+  }
+
+  return {
+    kpis: {
+      totalTests,
+      avgScorePercent,
+      bestScorePercent,
+      bestScoreRaw,
+      bestScoreMax,
+      bestExamId,
+      overallAccuracyPercent: attemptedAll > 0 ? (totalCorrect / attemptedAll) * 100 : 0,
+      avgTimePerQuestion: totalQAll > 0 ? totalTimeSec / totalQAll : 0,
+      totalNegativeMarksLost: totalNegLost,
+      totalCorrect,
+      totalWrong,
+      totalUnattempted,
+    },
+    growthSeries: history.map((h, i) => ({ ...h, trendScorePercent: Number((intercept + slope * i).toFixed(2)) })),
+    topics: [...topicAgg.values()]
+      .map((tp) => ({
+        ...tp,
+        accuracyPercent: tp.attempted > 0 ? (tp.correct / tp.attempted) * 100 : 0,
+        avgMarks: tp.total > 0 ? tp.marksEarned / tp.total : 0,
+        avgTime: tp.total > 0 ? tp.timeTotal / tp.total : 0,
+      }))
+      .sort((a, b) => a.accuracyPercent - b.accuracyPercent),
+    byType: [...typeAgg.values()].map((ty) => ({
+      ...ty,
+      accuracyPercent: ty.attempted > 0 ? (ty.correct / ty.attempted) * 100 : 0,
+      avgTime: ty.total > 0 ? ty.timeTotal / ty.total : 0,
+    })),
+    speedAccuracyPoints: scatter,
+    history: [...history].reverse(),
+  };
+}
+
 export const supabaseService = {
   async upsertStudent(student: UserProfile): Promise<void> {
-    const sb = requireClient();
     const regNo = normalizeRegNo(student.regNo);
-    const { error } = await sb.from('students').upsert(
-      {
-        reg_no: regNo,
-        display_name: student.displayName.trim(),
-        avatar_color: student.avatarColor || '#2a6bb5',
-      },
-      { onConflict: 'reg_no' },
-    );
-    if (error) throw new Error(error.message);
+    await offlineDb.putCachedStudent(student);
+    const sb = requireClient();
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      await enqueueSync('STUDENT', { regNo, displayName: student.displayName, avatarColor: student.avatarColor }, regNo, student.displayName);
+      return;
+    }
+
+    try {
+      const { error } = await withTimeout(
+        sb.from('students').upsert(
+          {
+            reg_no: regNo,
+            display_name: student.displayName.trim(),
+            avatar_color: student.avatarColor || '#2a6bb5',
+          },
+          { onConflict: 'reg_no' },
+        ),
+      );
+      if (error) throw error;
+    } catch (err) {
+      await enqueueSync('STUDENT', { regNo, displayName: student.displayName, avatarColor: student.avatarColor }, regNo, student.displayName);
+      if (!isNetworkError(err)) throw err;
+    }
   },
 
   async getServerTime(): Promise<{ now: string; ms: number }> {
     const sb = requireClient();
-    const { data, error } = await sb.rpc('get_server_time');
-    if (error || !data) {
-      const d = new Date();
-      return { now: d.toISOString(), ms: d.getTime() };
+    const cachedOffset = await offlineDb.getServerTimeOffsetMs();
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const ms = Date.now() + cachedOffset;
+      return { now: new Date(ms).toISOString(), ms };
     }
-    return { now: String(data), ms: Date.parse(String(data)) };
+    try {
+      const { data, error } = await withTimeout(sb.rpc('get_server_time'));
+      if (error || !data) throw error || new Error('No server time');
+      const serverMs = Date.parse(String(data));
+      if (Number.isFinite(serverMs)) {
+        await offlineDb.putServerTimeOffsetMs(serverMs - Date.now());
+        return { now: String(data), ms: serverMs };
+      }
+      throw new Error('Invalid server time');
+    } catch {
+      const ms = Date.now() + cachedOffset;
+      return { now: new Date(ms).toISOString(), ms };
+    }
   },
 
   async getMembers(): Promise<MemberProfile[]> {
     const sb = requireClient();
-    const { data, error } = await sb
-      .from('students')
-      .select('reg_no, display_name, avatar_color, created_at')
-      .order('created_at', { ascending: true });
-    if (error) throw new Error(error.message);
-    return (data || []).map((r: any) => ({
-      regNo: normalizeRegNo(r.reg_no),
-      displayName: r.display_name || 'Student',
-      avatarColor: r.avatar_color || '#2a6bb5',
-      createdAt: r.created_at,
-    }));
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return offlineDb.getCachedMembers();
+    }
+    try {
+      const { data, error } = await withTimeout(
+        sb.from('students').select('reg_no, display_name, avatar_color, created_at').order('created_at', { ascending: true }),
+      );
+      if (error) throw error;
+      const mapped = (data || []).map((r: any) => ({
+        regNo: normalizeRegNo(r.reg_no),
+        displayName: r.display_name || 'Student',
+        avatarColor: r.avatar_color || '#2a6bb5',
+        createdAt: r.created_at,
+      }));
+      await offlineDb.putCachedMembers(mapped);
+      return mapped;
+    } catch {
+      return offlineDb.getCachedMembers();
+    }
   },
 
   async getPapers(): Promise<PaperSummary[]> {
@@ -98,110 +297,209 @@ export const supabaseService = {
     const current = getStoredStudent();
     const currentRegNo = current ? normalizeRegNo(current.regNo) : '';
 
-    const [papersRes, attemptsRes, qTypesRes] = await Promise.all([
-      sb
-        .from('papers')
-        .select('*')
-        .order('sunday_date', { ascending: true })
-        .order('id', { ascending: true }),
-      currentRegNo
-        ? sb
-            .from('attempts')
-            .select('id, paper_id, status, score_percent, total_score, submitted_at, student_reg_no')
-            .eq('student_reg_no', currentRegNo)
-        : Promise.resolve({ data: [], error: null }),
-      sb.from('questions').select('paper_id, type'),
+    // Pull-after-push when online (never overwrite unsynced local papers/attempts!)
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        await runSync(false);
+        const [papersRes, questionsRes, attemptsRes] = await Promise.all([
+          withTimeout(sb.from('papers').select('*').order('sunday_date', { ascending: true }).order('id', { ascending: true })),
+          withTimeout(sb.from('questions').select('*').order('order_index', { ascending: true })),
+          currentRegNo
+            ? withTimeout(sb.from('attempts').select('*').eq('student_reg_no', currentRegNo))
+            : Promise.resolve({ data: [], error: null }),
+        ]);
+
+        if (!papersRes.error && Array.isArray(papersRes.data)) {
+          const existingLocalPapers = await offlineDb.getAllPapers();
+          const pendingPaperKeys = new Set(existingLocalPapers.filter((p) => p.syncStatus === 'pending').map((p) => p.examId));
+
+          const qByPaper = new Map<number, ParsedQuestionPreview[]>();
+          for (const qr of questionsRes.data || []) {
+            const arr = qByPaper.get(qr.paper_id) || [];
+            arr.push(hydrateSbQuestion(qr));
+            qByPaper.set(qr.paper_id, arr);
+          }
+
+          for (const p of papersRes.data) {
+            if (pendingPaperKeys.has(p.exam_id)) continue;
+            await offlineDb.putPaper({
+              key: p.exam_id,
+              id: Number(p.id),
+              clientId: p.client_id || generateClientId(),
+              examId: p.exam_id,
+              title: p.title || p.exam_id,
+              sundayDate: p.sunday_date,
+              targetExam: p.target_exam,
+              syllabus: p.syllabus,
+              totalQuestions: p.total_questions,
+              totalMarks: Number(p.total_marks),
+              durationMinutes: p.duration_minutes,
+              sections: Array.isArray(p.sections_json) ? p.sections_json : [],
+              isScheduled: Boolean(p.is_scheduled),
+              scheduledStartAt: p.scheduled_start_at || null,
+              isTimed: p.is_timed === undefined ? true : Boolean(p.is_timed),
+              strictMode: Boolean(p.strict_mode),
+              createdByRegNo: p.created_by_reg_no ? normalizeRegNo(p.created_by_reg_no) : null,
+              createdByName: p.created_by_name || 'Member',
+              createdAt: p.created_at,
+              rawText: p.raw_content || '',
+              questions: qByPaper.get(p.id) || [],
+              syncStatus: 'synced',
+              updatedAt: Date.now(),
+            });
+          }
+
+          // Merge server attempts cleanly (never overwrite unsynced local attempts!)
+          if (currentRegNo && !attemptsRes.error && Array.isArray(attemptsRes.data)) {
+            const localAttempts = await offlineDb.getAllAttempts();
+            const pendingClientIds = new Set(localAttempts.filter((a) => a.syncStatus === 'pending').map((a) => a.clientId));
+            const paperIdToExam = new Map<number, string>(papersRes.data.map((p: any) => [Number(p.id), p.exam_id]));
+
+            for (const a of attemptsRes.data) {
+              const cid = a.client_id || `srv_${a.id}`;
+              if (pendingClientIds.has(cid)) continue;
+              if (a.status !== 'completed') continue;
+              await offlineDb.putAttempt({
+                key: cid,
+                id: Number(a.id),
+                clientId: cid,
+                paperId: Number(a.paper_id),
+                paperExamId: paperIdToExam.get(Number(a.paper_id)) || '',
+                studentRegNo: normalizeRegNo(a.student_reg_no),
+                studentName: a.student_name || 'Candidate',
+                status: 'completed',
+                shuffleSeed: Number(a.shuffle_seed),
+                shuffleOptions: Boolean(a.shuffle_options),
+                orderEntries: Array.isArray(a.question_order_json) ? a.question_order_json : [],
+                currentQuestionIndex: a.current_question_index || 0,
+                remainingSeconds: a.remaining_seconds || 0,
+                elapsedSeconds: a.time_taken_sec || 0,
+                isTimed: a.is_timed === undefined ? true : Boolean(a.is_timed),
+                strictMode: Boolean(a.strict_mode),
+                startedAt: a.started_at,
+                submittedAt: a.submitted_at,
+                submissionReason: (a.submission_reason || 'MANUAL') as SubmissionReason,
+                rawScore: Number(a.total_score ?? 0),
+                maxScore: Number(a.max_score ?? 0),
+                scorePercent: Number(a.score_percent ?? 0),
+                accuracyPercent: Number(a.accuracy ?? 0),
+                attemptRatePercent: Number(a.attempt_rate ?? 0),
+                correctCount: a.correct_count || 0,
+                wrongCount: a.wrong_count || 0,
+                unattemptedCount: a.unattempted_count || 0,
+                negativeMarksLost: Number(a.negative_marks_lost ?? 0),
+                totalTimeSeconds: a.time_taken_sec || 0,
+                violationCount: a.violation_count || 0,
+                violationLogs: Array.isArray(a.violation_logs_json) ? a.violation_logs_json : [],
+                responses: a.responses_json || {},
+                syncStatus: 'synced',
+                updatedAt: Date.now(),
+              });
+            }
+          }
+        }
+      } catch {
+        // Offline / Lie-Fi: fall through seamlessly to IndexedDB cache
+      }
+    }
+
+    const [cachedPapers, cachedAttempts, activeSnaps] = await Promise.all([
+      offlineDb.getAllPapers(),
+      offlineDb.getAllAttempts(),
+      offlineDb.getAllActiveExams(),
     ]);
 
-    if (papersRes.error) throw new Error(papersRes.error.message);
-    if (attemptsRes.error) throw new Error(attemptsRes.error.message);
+    const sorted = [...cachedPapers].sort((a, b) => {
+      const d = (a.sundayDate || '').localeCompare(b.sundayDate || '');
+      return d !== 0 ? d : a.examId.localeCompare(b.examId);
+    });
 
-    const typeMap = new Map<number, { MCQ: number; MSQ: number; NAT: number }>();
-    for (const qt of qTypesRes.data || []) {
-      const cur = typeMap.get(qt.paper_id) || { MCQ: 0, MSQ: 0, NAT: 0 };
-      if (qt.type === 'MCQ' || qt.type === 'MSQ' || qt.type === 'NAT') cur[qt.type]++;
-      typeMap.set(qt.paper_id, cur);
-    }
+    const myAttempts = currentRegNo
+      ? cachedAttempts.filter((a) => normalizeRegNo(a.studentRegNo) === currentRegNo)
+      : [];
+    const myActiveSnaps = currentRegNo
+      ? activeSnaps.filter((s) => normalizeRegNo(s.studentRegNo) === currentRegNo)
+      : [];
 
-    const attemptsByPaper = new Map<number, any[]>();
-    for (const a of attemptsRes.data || []) {
-      const arr = attemptsByPaper.get(a.paper_id) || [];
-      arr.push(a);
-      attemptsByPaper.set(a.paper_id, arr);
-    }
-
-    return (papersRes.data || []).map((p: any) => {
-      const list = attemptsByPaper.get(p.id) || [];
+    return sorted.map((p) => {
+      const list = myAttempts.filter((a) => a.paperExamId === p.examId || a.paperId === p.id);
       const completed = list.filter((a) => a.status === 'completed');
-      const active = list.filter((a) => a.status === 'in_progress').sort((a, b) => b.id - a.id)[0];
-      completed.sort((a, b) => Date.parse(b.submitted_at || '') - Date.parse(a.submitted_at || ''));
-      const best = completed.reduce<any>(
-        (acc, cur) => (!acc || (cur.score_percent ?? -999) > (acc.score_percent ?? -999) ? cur : acc),
+      completed.sort((a, b) => Date.parse(b.submittedAt || '') - Date.parse(a.submittedAt || ''));
+      const activeSnap = myActiveSnaps
+        .filter((s) => s.paperExamId === p.examId || s.paperId === p.id)
+        .sort((a, b) => b.savedAt - a.savedAt)[0];
+
+      const best = completed.reduce<CachedAttempt | null>(
+        (acc, cur) => (!acc || (cur.scorePercent ?? -999) > (acc.scorePercent ?? -999) ? cur : acc),
         null,
       );
-      const creatorReg = p.created_by_reg_no ? normalizeRegNo(p.created_by_reg_no) : null;
+
+      const typeCounts = { MCQ: 0, MSQ: 0, NAT: 0 };
+      for (const q of p.questions || []) {
+        if (q.type === 'MCQ' || q.type === 'MSQ' || q.type === 'NAT') typeCounts[q.type]++;
+      }
 
       return {
-        id: Number(p.id),
-        examId: p.exam_id,
-        title: p.title || p.exam_id,
-        sundayDate: p.sunday_date,
-        targetExam: p.target_exam,
+        id: p.id,
+        examId: p.examId,
+        title: p.title || p.examId,
+        sundayDate: p.sundayDate,
+        targetExam: p.targetExam,
         syllabus: p.syllabus,
-        totalQuestions: p.total_questions,
-        totalMarks: Number(p.total_marks),
-        durationMinutes: p.duration_minutes,
-        sections: Array.isArray(p.sections_json) ? p.sections_json : [],
-        typeCounts: typeMap.get(p.id) || { MCQ: 0, MSQ: 0, NAT: 0 },
-        isScheduled: Boolean(p.is_scheduled),
-        scheduledStartAt: p.scheduled_start_at || null,
-        isTimed: p.is_timed === undefined ? true : Boolean(p.is_timed),
-        strictMode: Boolean(p.strict_mode),
-        createdBy: creatorReg,
-        createdByRegNo: creatorReg,
-        createdByName: p.created_by_name || 'Member',
-        canEdit: Boolean(currentRegNo && creatorReg && currentRegNo === creatorReg),
-        createdAt: p.created_at,
+        totalQuestions: p.totalQuestions,
+        totalMarks: p.totalMarks,
+        durationMinutes: p.durationMinutes,
+        sections: p.sections,
+        typeCounts,
+        isScheduled: p.isScheduled,
+        scheduledStartAt: p.scheduledStartAt,
+        isTimed: p.isTimed,
+        strictMode: p.strictMode,
+        createdBy: p.createdByRegNo,
+        createdByRegNo: p.createdByRegNo,
+        createdByName: p.createdByName,
+        canEdit: Boolean(currentRegNo && p.createdByRegNo && currentRegNo === p.createdByRegNo),
+        syncStatus: p.syncStatus,
+        createdAt: p.createdAt,
         status: completed.length > 0 ? 'Completed' : 'Pending',
-        totalAttempts: list.length,
+        totalAttempts: completed.length + (activeSnap ? 1 : 0),
         completedAttempts: completed.length,
-        bestScorePercent: best ? Number(best.score_percent ?? 0) : null,
-        bestRawScore: best ? Number(best.total_score ?? 0) : null,
-        latestCompletedAttemptId: completed[0]?.id ? Number(completed[0].id) : null,
-        activeAttemptId: active?.id ? Number(active.id) : null,
+        bestScorePercent: best ? best.scorePercent : null,
+        bestRawScore: best ? best.rawScore : null,
+        latestCompletedAttemptId: completed[0]?.id ?? null,
+        activeAttemptId: activeSnap?.attemptId ?? null,
       };
     });
   },
 
   async validatePaper(rawText: string): Promise<ValidationReport> {
-    const sb = requireClient();
     const parsed = parseSunGatePaperClient(rawText);
+    const cachedPapers = await offlineDb.getAllPapers();
 
     if (parsed.metadata?.examId) {
-      const { data: existing } = await sb
-        .from('papers')
-        .select('id')
-        .eq('exam_id', parsed.metadata.examId)
-        .maybeSingle();
-      if (existing) {
+      const existsLocal = cachedPapers.some((p) => p.examId === parsed.metadata!.examId);
+      if (existsLocal) {
         parsed.errors.push({
           code: 'EXAM_ID_EXISTS',
-          message: `A paper with EXAM_ID "${parsed.metadata.examId}" already exists in the shared library.`,
+          message: `A paper with EXAM_ID "${parsed.metadata.examId}" already exists in the library.`,
         });
         parsed.ok = false;
       }
     }
 
     if (parsed.questions.length > 0) {
-      const { data: qRows } = await sb
-        .from('questions')
-        .select('orig_id, normalized_text, content_hash, papers:paper_id(exam_id)');
-      const existing = (qRows || []).map((r: any) => ({
-        examId: r.papers?.exam_id || 'SHARED',
-        questionId: r.orig_id,
-        normalizedText: r.normalized_text || '',
-        hash: r.content_hash || '',
-      }));
+      const existing: Array<{ examId: string; questionId: string; normalizedText: string; hash: string }> = [];
+      for (const cp of cachedPapers) {
+        for (const q of cp.questions || []) {
+          const norm = normalizeText(q.question, q.options);
+          existing.push({
+            examId: cp.examId,
+            questionId: q.id,
+            normalizedText: norm,
+            hash: await sha256Hex(norm),
+          });
+        }
+      }
       parsed.duplicates = await detectDuplicatesClient(parsed.questions, existing, 0.8);
     }
 
@@ -209,11 +507,8 @@ export const supabaseService = {
   },
 
   async importPaper(rawText: string, options: PaperScheduleOptions = {}) {
-    const sb = requireClient();
     const current = getStoredStudent();
     if (!current) throw new Error('Please enter your Name and Registration No before publishing a paper.');
-
-    await this.upsertStudent(current);
 
     const parsed = parseSunGatePaperClient(rawText);
     if (!parsed.ok || !parsed.metadata) {
@@ -227,69 +522,84 @@ export const supabaseService = {
       ? Math.round(Number(options.durationMinutes))
       : parsed.metadata.durationMinutes;
 
-    const { data: paper, error: pErr } = await sb
-      .from('papers')
-      .insert({
-        exam_id: parsed.metadata.examId,
-        title: (options.title || parsed.metadata.examId).trim(),
-        sunday_date: parsed.metadata.sundayDate,
-        target_exam: parsed.metadata.targetExam,
-        syllabus: parsed.metadata.syllabus,
-        total_questions: parsed.metadata.totalQuestions,
-        total_marks: parsed.metadata.totalMarks,
-        duration_minutes: durationMinutes,
-        sections_json: parsed.sections,
-        is_scheduled: isScheduled,
-        scheduled_start_at: isScheduled && options.scheduledStartAt ? options.scheduledStartAt : null,
-        is_timed: isTimed,
-        strict_mode: strictMode,
-        raw_content: rawText,
-        created_by_reg_no: normalizeRegNo(options.createdByRegNo || current.regNo),
-        created_by_name: (options.createdByName || current.displayName).trim(),
-      })
-      .select()
-      .single();
+    const clientId = generateClientId();
+    const localPaperId = makeLocalTempId();
 
-    if (pErr || !paper) throw new Error(pErr?.message || 'Failed to publish paper.');
-
-    const qInserts = await Promise.all(
+    const preparedQuestions = await Promise.all(
       parsed.questions.map(async (q) => {
         const norm = normalizeText(q.question, q.options);
         const hash = await sha256Hex(norm);
-        return {
-          paper_id: paper.id,
-          orig_id: q.id,
-          order_index: q.orderIndex,
-          section: q.section,
-          type: q.type,
-          marks: q.marks,
-          neg: q.neg,
-          neg_label: q.negLabel,
-          topic: q.topic,
-          difficulty: q.difficulty,
-          tag: q.tag,
-          question_text: q.question,
-          options_json: q.options || {},
-          answer_key: q.answer,
-          tolerance: q.tolerance || 0,
-          explanation: q.explanation || '',
-          normalized_text: norm,
-          content_hash: hash,
-        };
+        return { ...q, normalizedText: norm, contentHash: hash };
       }),
     );
 
-    const { error: qErr } = await sb.from('questions').insert(qInserts);
-    if (qErr) {
-      await sb.from('papers').delete().eq('id', paper.id);
-      throw new Error(qErr.message);
-    }
-
-    return {
-      paperId: Number(paper.id),
+    const cachedPaper: CachedPaper = {
+      key: parsed.metadata.examId,
+      id: localPaperId,
+      clientId,
       examId: parsed.metadata.examId,
+      title: (options.title || parsed.metadata.examId).trim(),
+      sundayDate: parsed.metadata.sundayDate,
+      targetExam: parsed.metadata.targetExam,
+      syllabus: parsed.metadata.syllabus,
       totalQuestions: parsed.metadata.totalQuestions,
       totalMarks: parsed.metadata.totalMarks,
+      durationMinutes,
+      sections: parsed.sections,
+      isScheduled,
+      scheduledStartAt: isScheduled && options.scheduledStartAt ? options.scheduledStartAt : null,
+      isTimed,
+      strictMode,
+      createdByRegNo: normalizeRegNo(options.createdByRegNo || current.regNo),
+      createdByName: (options.createdByName || current.displayName).trim(),
+      createdAt: new Date().toISOString(),
+      rawText,
+      questions: parsed.questions,
+      syncStatus: 'pending',
+      updatedAt: Date.now(),
+    };
+
+    // Always save locally FIRST (instant offline availability)
+    await offlineDb.putPaper(cachedPaper);
+
+    // Enqueue idempotent paper upload
+    await enqueueSync(
+      'PAPER',
+      {
+        clientId,
+        examId: cachedPaper.examId,
+        title: cachedPaper.title,
+        sundayDate: cachedPaper.sundayDate,
+        targetExam: cachedPaper.targetExam,
+        syllabus: cachedPaper.syllabus,
+        totalQuestions: cachedPaper.totalQuestions,
+        totalMarks: cachedPaper.totalMarks,
+        durationMinutes: cachedPaper.durationMinutes,
+        sections: cachedPaper.sections,
+        isScheduled: cachedPaper.isScheduled,
+        scheduledStartAt: cachedPaper.scheduledStartAt,
+        isTimed: cachedPaper.isTimed,
+        strictMode: cachedPaper.strictMode,
+        rawText,
+        createdByRegNo: cachedPaper.createdByRegNo,
+        createdByName: cachedPaper.createdByName,
+        questions: preparedQuestions,
+      },
+      current.regNo,
+      current.displayName,
+    );
+
+    // Try immediate push if online (never blocks/fails if offline)
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      await runSync(true);
+    }
+
+    const updated = await offlineDb.getPaperByExamId(cachedPaper.examId);
+    return {
+      paperId: updated?.id ?? localPaperId,
+      examId: cachedPaper.examId,
+      totalQuestions: cachedPaper.totalQuestions,
+      totalMarks: cachedPaper.totalMarks,
       warnings: parsed.warnings,
       duplicates: [],
     };
@@ -297,6 +607,22 @@ export const supabaseService = {
 
   async updatePaper(id: number, updates: PaperScheduleOptions & { sundayDate?: string; syllabus?: string }) {
     const sb = requireClient();
+    const cached = await offlineDb.getPaperById(id);
+    if (cached) {
+      await offlineDb.putPaper({
+        ...cached,
+        title: updates.title !== undefined ? updates.title.trim() : cached.title,
+        sundayDate: updates.sundayDate ?? cached.sundayDate,
+        syllabus: updates.syllabus !== undefined ? updates.syllabus.trim() : cached.syllabus,
+        durationMinutes: updates.durationMinutes && updates.durationMinutes > 0 ? Math.round(updates.durationMinutes) : cached.durationMinutes,
+        isScheduled: updates.isScheduled ?? cached.isScheduled,
+        scheduledStartAt: updates.isScheduled === false ? null : (updates.scheduledStartAt ?? cached.scheduledStartAt),
+        isTimed: updates.isTimed ?? cached.isTimed,
+        strictMode: updates.strictMode ?? cached.strictMode,
+        updatedAt: Date.now(),
+      });
+    }
+
     const payload: Record<string, any> = {};
     if (updates.title !== undefined) payload.title = updates.title.trim();
     if (updates.sundayDate !== undefined) payload.sunday_date = updates.sundayDate;
@@ -314,34 +640,58 @@ export const supabaseService = {
     if (updates.isTimed !== undefined) payload.is_timed = Boolean(updates.isTimed);
     if (updates.strictMode !== undefined) payload.strict_mode = Boolean(updates.strictMode);
 
-    const { error } = await sb.from('papers').update(payload).eq('id', id);
-    if (error) throw new Error(error.message);
+    if (id > 0) {
+      const { error } = await withTimeout(sb.from('papers').update(payload).eq('id', id));
+      if (error) throw new Error(error.message);
+    }
     return { updated: true };
   },
 
   async deletePaper(id: number) {
     const sb = requireClient();
-    const { error } = await sb.from('papers').delete().eq('id', id);
-    if (error) throw new Error(error.message);
+    const cached = await offlineDb.getPaperById(id);
+    if (cached) await offlineDb.deletePaper(cached.examId);
+    if (id > 0) {
+      const { error } = await withTimeout(sb.from('papers').delete().eq('id', id));
+      if (error) throw new Error(error.message);
+    }
     return { deleted: true };
   },
 
-  async getLeaderboard(paperId: number): Promise<LeaderboardEntry[]> {
+  async getLeaderboardWithMeta(paperId: number): Promise<{ entries: LeaderboardEntry[]; cached: boolean; updatedAt: number | null }> {
     const sb = requireClient();
-    const { data, error } = await sb.rpc('paper_leaderboard', { p_paper_id: paperId });
-    if (error) throw new Error(error.message);
-    return (data || []).map((r: any) => ({
-      rank: Number(r.rank ?? 1),
-      studentName: r.student_name || r.display_name || 'Student',
-      studentRegNo: normalizeRegNo(r.student_reg_no || ''),
-      avatarColor: r.avatar_color || '#2a6bb5',
-      totalScore: Number(r.total_score ?? 0),
-      maxScore: Number(r.max_score ?? 0),
-      scorePercent: Number(r.score_percent ?? 0),
-      accuracy: Number(r.accuracy ?? 0),
-      timeTakenSec: Number(r.time_taken_sec ?? 0),
-      submittedAt: r.submitted_at,
-    }));
+    if (typeof navigator !== 'undefined' && navigator.onLine && paperId > 0) {
+      try {
+        const { data, error } = await withTimeout(sb.rpc('paper_leaderboard', { p_paper_id: paperId }));
+        if (error) throw error;
+        const entries = (data || []).map((r: any) => ({
+          rank: Number(r.rank ?? 1),
+          studentName: r.student_name || r.display_name || 'Student',
+          studentRegNo: normalizeRegNo(r.student_reg_no || ''),
+          avatarColor: r.avatar_color || '#2a6bb5',
+          totalScore: Number(r.total_score ?? 0),
+          maxScore: Number(r.max_score ?? 0),
+          scorePercent: Number(r.score_percent ?? 0),
+          accuracy: Number(r.accuracy ?? 0),
+          timeTakenSec: Number(r.time_taken_sec ?? 0),
+          submittedAt: r.submitted_at,
+        }));
+        await offlineDb.putLeaderboard(paperId, entries);
+        return { entries, cached: false, updatedAt: Date.now() };
+      } catch {
+        // fallback to cache
+      }
+    }
+    const cached = await offlineDb.getLeaderboard(paperId);
+    if (cached) {
+      return { entries: cached.entries, cached: true, updatedAt: cached.updatedAt };
+    }
+    return { entries: [], cached: true, updatedAt: null };
+  },
+
+  async getLeaderboard(paperId: number): Promise<LeaderboardEntry[]> {
+    const res = await this.getLeaderboardWithMeta(paperId);
+    return res.entries;
   },
 
   async startAttempt(params: {
@@ -351,39 +701,33 @@ export const supabaseService = {
     seed?: number | null;
     strictMode?: boolean;
   }) {
-    const sb = requireClient();
     const current = getStoredStudent();
     if (!current) throw new Error('Please enter your Name and Registration No before starting an exam.');
 
-    await this.upsertStudent(current);
+    let paper = await offlineDb.getPaperById(params.paperId);
+    if (!paper && supabase && navigator.onLine && params.paperId > 0) {
+      await this.getPapers();
+      paper = await offlineDb.getPaperById(params.paperId);
+    }
+    if (!paper) throw new Error('Paper not cached locally yet. Connect once to download it.');
 
-    const { data: paper, error: pErr } = await sb.from('papers').select('*').eq('id', params.paperId).single();
-    if (pErr || !paper) throw new Error(pErr?.message || 'Paper not found.');
-
-    if (paper.is_scheduled && paper.scheduled_start_at) {
+    // Offline-safe clock skew check for scheduled exams
+    if (paper.isScheduled && paper.scheduledStartAt) {
       const serverTime = await this.getServerTime();
-      const unlockMs = Date.parse(paper.scheduled_start_at);
+      const unlockMs = Date.parse(paper.scheduledStartAt);
       if (Number.isFinite(unlockMs) && serverTime.ms < unlockMs) {
         throw new Error('This scheduled exam has not unlocked yet.');
       }
     }
 
-    const { data: qRows, error: qErr } = await sb
-      .from('questions')
-      .select('*')
-      .eq('paper_id', paper.id)
-      .order('order_index', { ascending: true });
-    if (qErr) throw new Error(qErr.message);
-
-    const questions = (qRows || []).map(hydrateSbQuestion);
-    const ordering = buildAttemptOrderClient(questions, {
+    const ordering = buildAttemptOrderClient(paper.questions, {
       seed: params.seed ?? null,
       shuffleOptions: Boolean(params.shuffleOptions),
       shuffleQuestions: params.shuffleQuestions !== false,
     });
 
-    const isTimed = paper.is_timed === undefined ? true : Boolean(paper.is_timed);
-    const strictMode = params.strictMode !== undefined ? Boolean(params.strictMode) : Boolean(paper.strict_mode);
+    const isTimed = paper.isTimed;
+    const strictMode = params.strictMode !== undefined ? Boolean(params.strictMode) : Boolean(paper.strictMode);
     const initResponses: Record<string, { status: QuestionStatus; response: string; timeSpent: number }> = {};
     ordering.entries.forEach((e, idx) => {
       initResponses[e.originalQuestionId] = {
@@ -393,118 +737,138 @@ export const supabaseService = {
       };
     });
 
-    const { data: attempt, error: aErr } = await sb
-      .from('attempts')
-      .insert({
-        student_reg_no: normalizeRegNo(current.regNo),
-        student_name: current.displayName.trim(),
-        paper_id: paper.id,
-        status: 'in_progress',
-        shuffle_seed: ordering.seed,
-        shuffle_options: ordering.shuffleOptions,
-        question_order_json: ordering.entries,
-        current_question_index: 0,
-        remaining_seconds: isTimed ? Math.max(60, Math.round(paper.duration_minutes * 60)) : 0,
-        is_timed: isTimed,
-        strict_mode: strictMode,
-        max_score: paper.total_marks,
-        responses_json: initResponses,
-        question_timings_json: {},
-        violation_count: 0,
-        violation_logs_json: [],
-      })
-      .select()
-      .single();
+    const clientId = generateClientId();
+    const localAttemptId = makeLocalTempId();
 
-    if (aErr || !attempt) throw new Error(aErr?.message || 'Failed to start attempt.');
+    await offlineDb.putActiveExam({
+      key: String(localAttemptId),
+      attemptId: localAttemptId,
+      clientId,
+      paperId: paper.id,
+      paperExamId: paper.examId,
+      studentRegNo: normalizeRegNo(current.regNo),
+      studentName: current.displayName.trim(),
+      shuffleSeed: ordering.seed,
+      shuffleOptions: ordering.shuffleOptions,
+      orderEntries: ordering.entries,
+      responses: initResponses,
+      currentQuestionIndex: 0,
+      remainingSeconds: isTimed ? Math.max(60, Math.round(paper.durationMinutes * 60)) : 0,
+      elapsedSeconds: 0,
+      isTimed,
+      strictMode,
+      violationCount: 0,
+      violationLogs: [],
+      savedAt: Date.now(),
+    });
 
     return {
-      attemptId: Number(attempt.id),
-      examId: paper.exam_id,
+      attemptId: localAttemptId,
+      examId: paper.examId,
       shuffleSeed: ordering.seed,
       shuffleOptions: ordering.shuffleOptions,
     };
   },
 
   async getAttempt(attemptId: number): Promise<AttemptPayload> {
-    const sb = requireClient();
-    const current = getStoredStudent();
-    const { data: attempt, error: aErr } = await sb.from('attempts').select('*').eq('id', attemptId).single();
-    if (aErr || !attempt) throw new Error(aErr?.message || 'Attempt not found.');
+    // Check IndexedDB active_exam_state first (instant offline & crash recovery!)
+    const snap = await offlineDb.getActiveExam(attemptId);
+    if (snap) {
+      const paper = (await offlineDb.getPaperByExamId(snap.paperExamId)) || (await offlineDb.getPaperById(snap.paperId));
+      if (!paper) throw new Error('Cached paper missing for this active exam.');
 
-    if (
-      current &&
-      attempt.student_reg_no &&
-      normalizeRegNo(attempt.student_reg_no) !== normalizeRegNo(current.regNo)
-    ) {
-      throw new Error('This attempt belongs to a different Registration No.');
+      const qMap = new Map(paper.questions.map((q) => [q.id, q]));
+      const sections: string[] = [];
+      const questions = snap.orderEntries.map((entry) => {
+        const q = qMap.get(entry.originalQuestionId)!;
+        if (!sections.includes(entry.section)) sections.push(entry.section);
+        const displayOptions: Record<string, string> = {};
+        if (q.type === 'MCQ' || q.type === 'MSQ') {
+          for (const disp of ['A', 'B', 'C', 'D']) {
+            const orig = entry.optionMap ? entry.optionMap[disp] : disp;
+            displayOptions[disp] = q.options[orig] ?? '';
+          }
+        }
+        const st = snap.responses[q.id] || { status: 'not_visited' as QuestionStatus, response: '', timeSpent: 0 };
+        return {
+          attemptNumber: entry.attemptNumber,
+          key: q.id,
+          section: entry.section,
+          type: q.type,
+          marks: q.marks,
+          neg: q.neg,
+          negLabel: q.negLabel,
+          question: q.question,
+          options: displayOptions,
+          state: {
+            status: st.status || 'not_visited',
+            response: st.response || '',
+            timeSpent: st.timeSpent || 0,
+          },
+        };
+      });
+
+      return {
+        attemptId: snap.attemptId,
+        paperId: paper.id,
+        examId: paper.examId,
+        sundayDate: paper.sundayDate,
+        targetExam: paper.targetExam,
+        syllabus: paper.syllabus,
+        durationMinutes: paper.durationMinutes,
+        totalQuestions: paper.totalQuestions,
+        totalMarks: paper.totalMarks,
+        status: 'in_progress',
+        shuffleSeed: snap.shuffleSeed,
+        shuffleOptions: snap.shuffleOptions,
+        isTimed: snap.isTimed,
+        strictMode: snap.strictMode,
+        currentQuestionIndex: snap.currentQuestionIndex,
+        remainingSeconds: snap.remainingSeconds,
+        elapsedSeconds: snap.elapsedSeconds,
+        violationCount: snap.violationCount,
+        violationLogs: snap.violationLogs,
+        submissionReason: 'MANUAL',
+        startedAt: new Date(snap.savedAt).toISOString(),
+        submittedAt: null,
+        sections,
+        questions,
+      };
     }
 
-    const [{ data: paper }, { data: qRows }] = await Promise.all([
-      sb.from('papers').select('*').eq('id', attempt.paper_id).single(),
-      sb.from('questions').select('*').eq('paper_id', attempt.paper_id),
-    ]);
-
-    const qMap = new Map((qRows || []).map((r: any) => [r.orig_id, hydrateSbQuestion(r)]));
-    const orderEntries: OrderEntry[] = Array.isArray(attempt.question_order_json) ? attempt.question_order_json : [];
-    const responsesMap = (attempt.responses_json || {}) as Record<string, { status: QuestionStatus; response: string; timeSpent: number }>;
-    const sections: string[] = [];
-
-    const questions = orderEntries.map((entry) => {
-      const q = qMap.get(entry.originalQuestionId)!;
-      if (!sections.includes(entry.section)) sections.push(entry.section);
-      const displayOptions: Record<string, string> = {};
-      if (q.type === 'MCQ' || q.type === 'MSQ') {
-        for (const disp of ['A', 'B', 'C', 'D']) {
-          const orig = entry.optionMap ? entry.optionMap[disp] : disp;
-          displayOptions[disp] = q.options[orig] ?? '';
-        }
-      }
-      const st = responsesMap[q.id] || { status: 'not_visited' as QuestionStatus, response: '', timeSpent: 0 };
+    // Fallback: maybe attempt is already completed locally!
+    const completed = await offlineDb.getAttemptById(attemptId);
+    if (completed && completed.status === 'completed') {
+      const paper = (await offlineDb.getPaperByExamId(completed.paperExamId)) || (await offlineDb.getPaperById(completed.paperId));
       return {
-        attemptNumber: entry.attemptNumber,
-        key: q.id,
-        section: entry.section,
-        type: q.type,
-        marks: q.marks,
-        neg: q.neg,
-        negLabel: q.negLabel,
-        question: q.question,
-        options: displayOptions,
-        state: {
-          status: st.status || 'not_visited',
-          response: st.response || '',
-          timeSpent: st.timeSpent || 0,
-        },
+        attemptId: completed.id,
+        paperId: completed.paperId,
+        examId: paper?.examId || completed.paperExamId,
+        sundayDate: paper?.sundayDate || '',
+        targetExam: paper?.targetExam || 'GATE DA',
+        syllabus: paper?.syllabus || '',
+        durationMinutes: paper?.durationMinutes || 60,
+        totalQuestions: paper?.totalQuestions || 0,
+        totalMarks: completed.maxScore,
+        status: 'completed',
+        shuffleSeed: completed.shuffleSeed,
+        shuffleOptions: completed.shuffleOptions,
+        isTimed: completed.isTimed,
+        strictMode: completed.strictMode,
+        currentQuestionIndex: completed.currentQuestionIndex,
+        remainingSeconds: completed.remainingSeconds,
+        elapsedSeconds: completed.elapsedSeconds,
+        violationCount: completed.violationCount,
+        violationLogs: completed.violationLogs,
+        submissionReason: completed.submissionReason,
+        startedAt: completed.startedAt,
+        submittedAt: completed.submittedAt,
+        sections: paper?.sections || [],
+        questions: [],
       };
-    });
+    }
 
-    return {
-      attemptId: Number(attempt.id),
-      paperId: Number(paper.id),
-      examId: paper.exam_id,
-      sundayDate: paper.sunday_date,
-      targetExam: paper.target_exam,
-      syllabus: paper.syllabus,
-      durationMinutes: paper.duration_minutes,
-      totalQuestions: paper.total_questions,
-      totalMarks: Number(paper.total_marks),
-      status: attempt.status,
-      shuffleSeed: Number(attempt.shuffle_seed),
-      shuffleOptions: Boolean(attempt.shuffle_options),
-      isTimed: attempt.is_timed === undefined ? true : Boolean(attempt.is_timed),
-      strictMode: Boolean(attempt.strict_mode),
-      currentQuestionIndex: attempt.current_question_index || 0,
-      remainingSeconds: attempt.remaining_seconds || 0,
-      elapsedSeconds: attempt.time_taken_sec || 0,
-      violationCount: attempt.violation_count || 0,
-      violationLogs: Array.isArray(attempt.violation_logs_json) ? attempt.violation_logs_json : [],
-      submissionReason: (attempt.submission_reason || 'MANUAL') as SubmissionReason,
-      startedAt: attempt.started_at,
-      submittedAt: attempt.submitted_at,
-      sections,
-      questions,
-    };
+    throw new Error('Active exam session not found on this device.');
   },
 
   async saveProgress(
@@ -518,21 +882,19 @@ export const supabaseService = {
       responses?: Record<string, { status: QuestionStatus; response: string; timeSpent: number }>;
     },
   ) {
-    const sb = requireClient();
-    const update: Record<string, any> = {};
-    if (typeof payload.remainingSeconds === 'number') update.remaining_seconds = Math.max(0, Math.round(payload.remainingSeconds));
-    if (typeof payload.elapsedSeconds === 'number') update.time_taken_sec = Math.max(0, Math.round(payload.elapsedSeconds));
-    if (typeof payload.currentQuestionIndex === 'number') update.current_question_index = Math.max(0, Math.round(payload.currentQuestionIndex));
-    if (typeof payload.violationCount === 'number') update.violation_count = Math.max(0, Math.round(payload.violationCount));
-    if (Array.isArray(payload.violationLogs)) update.violation_logs_json = payload.violationLogs;
-    if (payload.responses) {
-      update.responses_json = payload.responses;
-      const timings: Record<string, number> = {};
-      for (const [k, v] of Object.entries(payload.responses)) timings[k] = v.timeSpent || 0;
-      update.question_timings_json = timings;
+    const snap = await offlineDb.getActiveExam(attemptId);
+    if (snap) {
+      await offlineDb.putActiveExam({
+        ...snap,
+        remainingSeconds: typeof payload.remainingSeconds === 'number' ? Math.max(0, Math.round(payload.remainingSeconds)) : snap.remainingSeconds,
+        elapsedSeconds: typeof payload.elapsedSeconds === 'number' ? Math.max(0, Math.round(payload.elapsedSeconds)) : snap.elapsedSeconds,
+        currentQuestionIndex: typeof payload.currentQuestionIndex === 'number' ? Math.max(0, Math.round(payload.currentQuestionIndex)) : snap.currentQuestionIndex,
+        violationCount: typeof payload.violationCount === 'number' ? payload.violationCount : snap.violationCount,
+        violationLogs: Array.isArray(payload.violationLogs) ? payload.violationLogs : snap.violationLogs,
+        responses: payload.responses ? payload.responses : snap.responses,
+        savedAt: Date.now(),
+      });
     }
-    const { error } = await sb.from('attempts').update(update).eq('id', attemptId).eq('status', 'in_progress');
-    if (error) throw new Error(error.message);
     return { saved: true };
   },
 
@@ -547,81 +909,98 @@ export const supabaseService = {
       responses?: Record<string, { status: QuestionStatus; response: string; timeSpent: number }>;
     },
   ) {
-    const sb = requireClient();
-    const { data: attempt, error: aErr } = await sb.from('attempts').select('*').eq('id', attemptId).single();
-    if (aErr || !attempt) throw new Error(aErr?.message || 'Attempt not found.');
-    if (attempt.status === 'completed') return { attemptId, summary: null };
+    const snap = await offlineDb.getActiveExam(attemptId);
+    if (!snap) {
+      const existing = await offlineDb.getAttemptById(attemptId);
+      if (existing) return { attemptId: existing.id, summary: null };
+      throw new Error('Active exam snapshot missing.');
+    }
 
-    const { data: qRows } = await sb.from('questions').select('*').eq('paper_id', attempt.paper_id);
-    const questions = (qRows || []).map(hydrateSbQuestion);
-    const orderEntries: OrderEntry[] = Array.isArray(attempt.question_order_json) ? attempt.question_order_json : [];
-    const responsesMap = payload.responses || attempt.responses_json || {};
+    const paper = (await offlineDb.getPaperByExamId(snap.paperExamId)) || (await offlineDb.getPaperById(snap.paperId));
+    if (!paper) throw new Error('Cached paper missing for local evaluation.');
 
-    const evaluated = evaluateAttemptClient(questions, orderEntries, responsesMap);
+    const finalResponses = payload.responses || snap.responses || {};
+    const evaluated = evaluateAttemptClient(paper.questions, snap.orderEntries, finalResponses);
     const s = evaluated.summary;
-    const timings: Record<string, number> = {};
-    for (const pq of evaluated.perQuestion) timings[pq.originalQuestionId] = pq.timeSpent;
+    const submittedAt = new Date().toISOString();
 
-    const { error: uErr } = await sb
-      .from('attempts')
-      .update({
-        status: 'completed',
-        submitted_at: new Date().toISOString(),
-        submission_reason: payload.submissionReason || 'MANUAL',
-        remaining_seconds: typeof payload.remainingSeconds === 'number' ? Math.max(0, Math.round(payload.remainingSeconds)) : attempt.remaining_seconds,
-        total_score: s.rawScore,
-        max_score: s.maxScore,
-        score_percent: s.scorePercent,
-        accuracy: s.accuracyPercent,
-        attempt_rate: s.attemptRatePercent,
-        correct_count: s.correctCount,
-        wrong_count: s.wrongCount,
-        unattempted_count: s.unattemptedCount,
-        negative_marks_lost: s.negativeMarksLost,
-        time_taken_sec: Math.round(s.totalTimeSeconds || payload.elapsedSeconds || 0),
-        violation_count: typeof payload.violationCount === 'number' ? payload.violationCount : (attempt.violation_count || 0),
-        violation_logs_json: Array.isArray(payload.violationLogs) ? payload.violationLogs : (attempt.violation_logs_json || []),
-        responses_json: responsesMap,
-        question_timings_json: timings,
-      })
-      .eq('id', attemptId);
+    const completedAttempt: CachedAttempt = {
+      key: snap.clientId,
+      id: snap.attemptId,
+      clientId: snap.clientId,
+      paperId: paper.id,
+      paperExamId: paper.examId,
+      studentRegNo: normalizeRegNo(snap.studentRegNo),
+      studentName: snap.studentName,
+      status: 'completed',
+      shuffleSeed: snap.shuffleSeed,
+      shuffleOptions: snap.shuffleOptions,
+      orderEntries: snap.orderEntries,
+      currentQuestionIndex: snap.currentQuestionIndex,
+      remainingSeconds: typeof payload.remainingSeconds === 'number' ? Math.max(0, Math.round(payload.remainingSeconds)) : snap.remainingSeconds,
+      elapsedSeconds: typeof payload.elapsedSeconds === 'number' ? Math.max(0, Math.round(payload.elapsedSeconds)) : snap.elapsedSeconds,
+      isTimed: snap.isTimed,
+      strictMode: snap.strictMode,
+      startedAt: new Date(snap.savedAt).toISOString(),
+      submittedAt,
+      submissionReason: payload.submissionReason || 'MANUAL',
+      rawScore: s.rawScore,
+      maxScore: s.maxScore,
+      scorePercent: s.scorePercent,
+      accuracyPercent: s.accuracyPercent,
+      attemptRatePercent: s.attemptRatePercent,
+      correctCount: s.correctCount,
+      wrongCount: s.wrongCount,
+      unattemptedCount: s.unattemptedCount,
+      negativeMarksLost: s.negativeMarksLost,
+      totalTimeSeconds: Math.round(s.totalTimeSeconds || payload.elapsedSeconds || snap.elapsedSeconds || 0),
+      violationCount: typeof payload.violationCount === 'number' ? payload.violationCount : snap.violationCount,
+      violationLogs: Array.isArray(payload.violationLogs) ? payload.violationLogs : snap.violationLogs,
+      responses: finalResponses,
+      syncStatus: 'pending',
+      updatedAt: Date.now(),
+    };
 
-    if (uErr) throw new Error(uErr.message);
-    return { attemptId, summary: s };
+    // 1. Save evaluated attempt locally immediately (works 100% offline!)
+    await offlineDb.putAttempt(completedAttempt);
+
+    // 2. Clear active_exam_state cleanly
+    await offlineDb.deleteActiveExam(attemptId);
+
+    // 3. Enqueue idempotent sync item carrying its OWN student_reg_no + student_name
+    await enqueueSync('ATTEMPT', completedAttempt, completedAttempt.studentRegNo, completedAttempt.studentName);
+
+    // 4. Fire background sync immediately if online (never blocks showing the score!)
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      runSync(true).catch(() => {});
+    }
+
+    return { attemptId: completedAttempt.id, summary: s };
   },
 
   async getReview(attemptId: number): Promise<ReviewPayload> {
-    const sb = requireClient();
     const current = getStoredStudent();
-    if (!current) {
-      throw new Error('Please enter your Name and Registration No to view your attempt review.');
+    if (!current) throw new Error('Please enter your Name and Registration No to view your attempt review.');
+
+    let attempt = await offlineDb.getAttemptById(attemptId);
+    if (!attempt && supabase && navigator.onLine && attemptId > 0) {
+      await this.getPapers();
+      attempt = await offlineDb.getAttemptById(attemptId);
+    }
+    if (!attempt) throw new Error('Attempt not found for your Registration No.');
+
+    if (normalizeRegNo(attempt.studentRegNo) !== normalizeRegNo(current.regNo)) {
+      throw new Error('This attempt belongs to a different Registration No.');
     }
 
-    const { data: attempt, error: aErr } = await sb
-      .from('attempts')
-      .select('*')
-      .eq('id', attemptId)
-      .eq('student_reg_no', normalizeRegNo(current.regNo))
-      .maybeSingle();
+    const paper = (await offlineDb.getPaperByExamId(attempt.paperExamId)) || (await offlineDb.getPaperById(attempt.paperId));
+    if (!paper) throw new Error('Paper questions not cached locally.');
 
-    if (aErr) throw new Error(aErr.message);
-    if (!attempt) {
-      throw new Error('Attempt not found for your Registration No.');
-    }
-
-    const [{ data: paper }, { data: qRows }] = await Promise.all([
-      sb.from('papers').select('*').eq('id', attempt.paper_id).single(),
-      sb.from('questions').select('*').eq('paper_id', attempt.paper_id),
-    ]);
-
-    const questions = (qRows || []).map(hydrateSbQuestion);
-    const qMap = new Map(questions.map((q) => [q.id, q]));
-    const orderEntries: OrderEntry[] = Array.isArray(attempt.question_order_json) ? attempt.question_order_json : [];
-    const responsesMap = (attempt.responses_json || {}) as Record<string, { status: QuestionStatus; response: string; timeSpent: number }>;
-    const evaluated = evaluateAttemptClient(questions, orderEntries, responsesMap);
+    const qMap = new Map(paper.questions.map((q) => [q.id, q]));
+    const evaluated = evaluateAttemptClient(paper.questions, attempt.orderEntries, attempt.responses || {});
     const evalMap = new Map(evaluated.perQuestion.map((p) => [p.originalQuestionId, p]));
 
-    const items = orderEntries.map((entry) => {
+    const items = attempt.orderEntries.map((entry) => {
       const q = qMap.get(entry.originalQuestionId)!;
       const ev = evalMap.get(q.id)!;
       const displayOptions: Record<string, { text: string; originalLabel: string }> = {};
@@ -662,244 +1041,82 @@ export const supabaseService = {
 
     return {
       attempt: {
-        id: Number(attempt.id),
-        paperId: Number(paper.id),
-        examId: paper.exam_id,
-        sundayDate: paper.sunday_date,
-        targetExam: paper.target_exam,
+        id: attempt.id,
+        paperId: paper.id,
+        examId: paper.examId,
+        sundayDate: paper.sundayDate,
+        targetExam: paper.targetExam,
         syllabus: paper.syllabus,
-        durationMinutes: paper.duration_minutes,
-        shuffleSeed: Number(attempt.shuffle_seed),
-        shuffleOptions: Boolean(attempt.shuffle_options),
-        isTimed: attempt.is_timed === undefined ? true : Boolean(attempt.is_timed),
-        strictMode: Boolean(attempt.strict_mode),
-        submissionReason: (attempt.submission_reason || 'MANUAL') as SubmissionReason,
-        violationCount: attempt.violation_count || 0,
-        violationLogs: Array.isArray(attempt.violation_logs_json) ? attempt.violation_logs_json : [],
-        startedAt: attempt.started_at,
-        submittedAt: attempt.submitted_at,
-        rawScore: Number(attempt.total_score ?? 0),
-        maxScore: Number(attempt.max_score ?? 0),
-        scorePercent: Number(attempt.score_percent ?? 0),
-        accuracyPercent: Number(attempt.accuracy ?? 0),
-        attemptRatePercent: Number(attempt.attempt_rate ?? 0),
-        correctCount: attempt.correct_count || 0,
-        wrongCount: attempt.wrong_count || 0,
-        unattemptedCount: attempt.unattempted_count || 0,
-        negativeMarksLost: Number(attempt.negative_marks_lost ?? 0),
-        totalTimeSeconds: attempt.time_taken_sec || 0,
-        totalQuestions: orderEntries.length,
+        durationMinutes: paper.durationMinutes,
+        shuffleSeed: attempt.shuffleSeed,
+        shuffleOptions: attempt.shuffleOptions,
+        isTimed: attempt.isTimed,
+        strictMode: attempt.strictMode,
+        submissionReason: attempt.submissionReason,
+        violationCount: attempt.violationCount,
+        violationLogs: attempt.violationLogs,
+        syncStatus: attempt.syncStatus,
+        startedAt: attempt.startedAt,
+        submittedAt: attempt.submittedAt || '',
+        rawScore: attempt.rawScore,
+        maxScore: attempt.maxScore,
+        scorePercent: attempt.scorePercent,
+        accuracyPercent: attempt.accuracyPercent,
+        attemptRatePercent: attempt.attemptRatePercent,
+        correctCount: attempt.correctCount,
+        wrongCount: attempt.wrongCount,
+        unattemptedCount: attempt.unattemptedCount,
+        negativeMarksLost: attempt.negativeMarksLost,
+        totalTimeSeconds: attempt.totalTimeSeconds,
+        totalQuestions: attempt.orderEntries.length,
       },
       items,
     };
   },
 
   async deleteAttempt(attemptId: number) {
-    const sb = requireClient();
     const current = getStoredStudent();
     if (!current) throw new Error('Student identity required.');
-    const { error } = await sb
-      .from('attempts')
-      .delete()
-      .eq('id', attemptId)
-      .eq('student_reg_no', normalizeRegNo(current.regNo));
-    if (error) throw new Error(error.message);
+    const existing = await offlineDb.getAttemptById(attemptId);
+    if (existing) {
+      await offlineDb.deleteAttempt(existing.key);
+    }
+    if (supabase && navigator.onLine && attemptId > 0) {
+      const { error } = await withTimeout(
+        supabase.from('attempts').delete().eq('id', attemptId).eq('student_reg_no', normalizeRegNo(current.regNo)),
+      );
+      if (error && !isNetworkError(error)) throw new Error(error.message);
+    }
     return { deleted: true };
   },
 
   async getAnalytics(): Promise<AnalyticsPayload> {
-    const sb = requireClient();
     const current = getStoredStudent();
-
-    // If no student identified yet on this PC, return empty personal analytics cleanly
     if (!current) {
-      return {
-        kpis: {
-          totalTests: 0,
-          avgScorePercent: 0,
-          bestScorePercent: 0,
-          bestScoreRaw: 0,
-          bestScoreMax: 0,
-          bestExamId: null,
-          overallAccuracyPercent: 0,
-          avgTimePerQuestion: 0,
-          totalNegativeMarksLost: 0,
-          totalCorrect: 0,
-          totalWrong: 0,
-          totalUnattempted: 0,
-        },
-        growthSeries: [],
-        topics: [],
-        byType: ['MCQ', 'MSQ', 'NAT'].map((t) => ({
-          type: t as QuestionType,
-          total: 0,
-          attempted: 0,
-          correct: 0,
-          wrong: 0,
-          marksEarned: 0,
-          marksPossible: 0,
-          accuracyPercent: 0,
-          avgTime: 0,
-        })),
-        speedAccuracyPoints: [],
-        history: [],
-      };
+      return buildAnalyticsFromAttempts([], new Map(), new Map());
     }
 
-    const { data: attempts, error } = await sb
-      .from('attempts')
-      .select('*, papers:paper_id(exam_id, sunday_date, target_exam, syllabus, total_questions)')
-      .eq('student_reg_no', normalizeRegNo(current.regNo))
-      .eq('status', 'completed')
-      .order('submitted_at', { ascending: true });
-    if (error) throw new Error(error.message);
-
-    const list = attempts || [];
-    const paperIds = [...new Set(list.map((a: any) => a.paper_id))];
-    const qByPaper = new Map<number, ParsedQuestionPreview[]>();
-    if (paperIds.length > 0) {
-      const { data: qRows } = await sb.from('questions').select('*').in('paper_id', paperIds);
-      for (const r of qRows || []) {
-        const arr = qByPaper.get(r.paper_id) || [];
-        arr.push(hydrateSbQuestion(r));
-        qByPaper.set(r.paper_id, arr);
+    // Refresh caches when online (falls back cleanly to IndexedDB offline!)
+    if (typeof navigator !== 'undefined' && navigator.onLine) {
+      try {
+        await this.getPapers();
+      } catch {
+        // ignore offline fallback
       }
     }
 
-    let bestScorePercent = 0, bestScoreRaw = 0, bestScoreMax = 0, bestExamId: string | null = null;
-    let totalCorrect = 0, totalWrong = 0, totalUnattempted = 0, totalNegLost = 0, totalTimeSec = 0, totalQAll = 0;
+    const [cachedPapers, cachedAttempts] = await Promise.all([
+      offlineDb.getAllPapers(),
+      offlineDb.getAllAttempts(),
+    ]);
 
-    const topicAgg = new Map<string, any>();
-    const typeAgg = new Map<string, any>(['MCQ', 'MSQ', 'NAT'].map((t) => [t, { type: t, total: 0, attempted: 0, correct: 0, wrong: 0, marksEarned: 0, marksPossible: 0, timeTotal: 0 }]));
-    const scatter: AnalyticsPayload['speedAccuracyPoints'] = [];
+    const papersByExamId = new Map(cachedPapers.map((p) => [p.examId, p]));
+    const papersById = new Map(cachedPapers.map((p) => [p.id, p]));
+    const myAttempts = cachedAttempts.filter(
+      (a) => normalizeRegNo(a.studentRegNo) === normalizeRegNo(current.regNo),
+    );
 
-    const history = list.map((a: any, idx: number) => {
-      const p = a.papers || {};
-      totalCorrect += a.correct_count || 0;
-      totalWrong += a.wrong_count || 0;
-      totalUnattempted += a.unattempted_count || 0;
-      totalNegLost += Number(a.negative_marks_lost || 0);
-      totalTimeSec += a.time_taken_sec || 0;
-      totalQAll += p.total_questions || 0;
-      if ((a.score_percent ?? -999) >= bestScorePercent || idx === 0) {
-        bestScorePercent = Number(a.score_percent ?? 0);
-        bestScoreRaw = Number(a.total_score ?? 0);
-        bestScoreMax = Number(a.max_score ?? 0);
-        bestExamId = p.exam_id || null;
-      }
-
-      const qs = qByPaper.get(a.paper_id) || [];
-      const orderEntries: OrderEntry[] = Array.isArray(a.question_order_json) ? a.question_order_json : [];
-      const evaluated = evaluateAttemptClient(qs, orderEntries, a.responses_json || {});
-      const qMap = new Map(qs.map((q) => [q.id, q]));
-
-      for (const pq of evaluated.perQuestion) {
-        const q = qMap.get(pq.originalQuestionId);
-        if (!q) continue;
-        const tp = topicAgg.get(q.topic) || { topic: q.topic, total: 0, attempted: 0, correct: 0, wrong: 0, marksEarned: 0, marksPossible: 0, timeTotal: 0 };
-        const ty = typeAgg.get(q.type);
-        tp.total++; tp.marksPossible += q.marks; tp.timeTotal += pq.timeSpent;
-        if (ty) { ty.total++; ty.marksPossible += q.marks; ty.timeTotal += pq.timeSpent; }
-        if (pq.result !== 'unattempted') {
-          tp.attempted++; tp.marksEarned += pq.marksAwarded;
-          if (ty) { ty.attempted++; ty.marksEarned += pq.marksAwarded; }
-          if (pq.result === 'correct') { tp.correct++; if (ty) ty.correct++; }
-          else { tp.wrong++; if (ty) ty.wrong++; }
-          scatter.push({
-            attemptId: Number(a.id),
-            examId: p.exam_id || '',
-            questionId: q.id,
-            topic: q.topic,
-            type: q.type,
-            difficulty: q.difficulty,
-            marks: q.marks,
-            timeSpent: pq.timeSpent,
-            result: pq.result === 'correct' ? 'Correct' : 'Wrong',
-            outcomeScore: pq.result === 'correct' ? 1 : 0,
-          });
-        }
-        topicAgg.set(q.topic, tp);
-      }
-
-      const sd = String(p.sunday_date || '');
-      return {
-        attemptId: Number(a.id),
-        paperId: Number(a.paper_id),
-        examId: p.exam_id || '',
-        sundayDate: sd,
-        label: `${sd.slice(5)} (${String(p.exam_id || '').replace(/^SUN_/, '')})`,
-        targetExam: p.target_exam || 'GATE DA',
-        syllabus: p.syllabus || '',
-        submittedAt: a.submitted_at,
-        shuffleSeed: Number(a.shuffle_seed),
-        shuffleOptions: Boolean(a.shuffle_options),
-        submissionReason: (a.submission_reason || 'MANUAL') as SubmissionReason,
-        violationCount: a.violation_count || 0,
-        rawScore: Number(a.total_score ?? 0),
-        maxScore: Number(a.max_score ?? 0),
-        scorePercent: Number(a.score_percent ?? 0),
-        accuracyPercent: Number(a.accuracy ?? 0),
-        attemptRatePercent: Number(a.attempt_rate ?? 0),
-        correctCount: a.correct_count || 0,
-        wrongCount: a.wrong_count || 0,
-        unattemptedCount: a.unattempted_count || 0,
-        negativeMarksLost: Number(a.negative_marks_lost ?? 0),
-        totalTimeSeconds: a.time_taken_sec || 0,
-        totalQuestions: p.total_questions || 0,
-      };
-    });
-
-    const totalTests = history.length;
-    const avgScorePercent = totalTests > 0 ? history.reduce((acc, h) => acc + h.scorePercent, 0) / totalTests : 0;
-    const attemptedAll = totalCorrect + totalWrong;
-
-    let slope = 0, intercept = 0;
-    if (totalTests >= 2) {
-      const sumX = (totalTests * (totalTests - 1)) / 2;
-      const sumY = history.reduce((acc, h) => acc + h.scorePercent, 0);
-      const sumXY = history.reduce((acc, h, i) => acc + i * h.scorePercent, 0);
-      const sumX2 = history.reduce((acc, _h, i) => acc + i * i, 0);
-      const d = totalTests * sumX2 - sumX * sumX;
-      if (d !== 0) {
-        slope = (totalTests * sumXY - sumX * sumY) / d;
-        intercept = (sumY - slope * sumX) / totalTests;
-      }
-    } else if (totalTests === 1) {
-      intercept = history[0].scorePercent;
-    }
-
-    return {
-      kpis: {
-        totalTests,
-        avgScorePercent,
-        bestScorePercent,
-        bestScoreRaw,
-        bestScoreMax,
-        bestExamId,
-        overallAccuracyPercent: attemptedAll > 0 ? (totalCorrect / attemptedAll) * 100 : 0,
-        avgTimePerQuestion: totalQAll > 0 ? totalTimeSec / totalQAll : 0,
-        totalNegativeMarksLost: totalNegLost,
-        totalCorrect,
-        totalWrong,
-        totalUnattempted,
-      },
-      growthSeries: history.map((h, i) => ({ ...h, trendScorePercent: Number((intercept + slope * i).toFixed(2)) })),
-      topics: [...topicAgg.values()]
-        .map((tp) => ({
-          ...tp,
-          accuracyPercent: tp.attempted > 0 ? (tp.correct / tp.attempted) * 100 : 0,
-          avgMarks: tp.total > 0 ? tp.marksEarned / tp.total : 0,
-          avgTime: tp.total > 0 ? tp.timeTotal / tp.total : 0,
-        }))
-        .sort((a, b) => a.accuracyPercent - b.accuracyPercent),
-      byType: [...typeAgg.values()].map((ty) => ({
-        ...ty,
-        accuracyPercent: ty.attempted > 0 ? (ty.correct / ty.attempted) * 100 : 0,
-        avgTime: ty.total > 0 ? ty.timeTotal / ty.total : 0,
-      })),
-      speedAccuracyPoints: scatter,
-      history: [...history].reverse(),
-    };
+    return buildAnalyticsFromAttempts(myAttempts, papersByExamId, papersById);
   },
 
   subscribeToPapers(onChange: () => void): () => void {
@@ -909,7 +1126,9 @@ export const supabaseService = {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'papers' }, () => onChange())
       .subscribe();
 
-    const poll = window.setInterval(onChange, 15000);
+    const poll = window.setInterval(() => {
+      if (navigator.onLine) onChange();
+    }, 15000);
     return () => {
       window.clearInterval(poll);
       sb.removeChannel(channel);

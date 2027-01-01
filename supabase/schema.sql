@@ -74,6 +74,12 @@ begin
   ) then
     alter table public.papers add column created_by_name text not null default 'Member';
   end if;
+  if (!exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'papers' and column_name = 'client_id'
+  ) then
+    alter table public.papers add column client_id text;
+  end if;
   if exists (
     select 1 from information_schema.columns
     where table_schema = 'public' and table_name = 'papers' and column_name = 'created_by'
@@ -82,6 +88,8 @@ begin
     alter table public.papers alter column created_by drop default;
   end if;
 end $$;
+
+create unique index if not exists idx_papers_client_id on public.papers(client_id);
 
 alter table public.papers enable row level security;
 
@@ -222,6 +230,12 @@ begin
   ) then
     alter table public.attempts add column student_name text not null default 'Candidate';
   end if;
+  if not exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'attempts' and column_name = 'client_id'
+  ) then
+    alter table public.attempts add column client_id text;
+  end if;
   if exists (
     select 1 from information_schema.columns
     where table_schema = 'public' and table_name = 'attempts' and column_name = 'user_id'
@@ -231,6 +245,7 @@ begin
   end if;
 end $$;
 
+create unique index if not exists idx_attempts_client_id on public.attempts(client_id);
 create index if not exists idx_attempts_student_reg on public.attempts(student_reg_no);
 create index if not exists idx_attempts_paper on public.attempts(paper_id);
 

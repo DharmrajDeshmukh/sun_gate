@@ -73,6 +73,7 @@ export interface PaperSummary {
   createdByRegNo?: string | null;
   createdByName: string;
   canEdit?: boolean;
+  syncStatus?: 'synced' | 'pending';
   createdAt: string;
   status: 'Pending' | 'Completed';
   totalAttempts: number;
@@ -225,6 +226,7 @@ export interface ReviewPayload {
     submissionReason: SubmissionReason;
     violationCount: number;
     violationLogs: ViolationLog[];
+    syncStatus?: 'synced' | 'pending';
     startedAt: string;
     submittedAt: string;
     rawScore: number;
@@ -255,6 +257,7 @@ export interface HistoryEntry {
   shuffleOptions: boolean;
   submissionReason: SubmissionReason;
   violationCount: number;
+  syncStatus?: 'synced' | 'pending';
   rawScore: number;
   maxScore: number;
   scorePercent: number;
