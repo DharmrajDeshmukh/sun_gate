@@ -137,7 +137,7 @@ export const ExamPage: React.FC = () => {
       try {
         if (!id) throw new Error('Missing exam identifier.');
         let targetAttemptId = Number(id);
-        if (!/^\d+$/.test(id)) {
+        if (!/^-?\d+$/.test(id)) {
           const [papers, timeRes] = await Promise.all([api.getPapers(), api.getServerTime()]);
           const offset = timeRes.ms - Date.now();
           setServerOffsetMs(offset);
